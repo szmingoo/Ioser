@@ -18,4 +18,5 @@ bash test-ios/build-and-verify.command
 
 验收脚本构建并校验 Ioser DMG，从 DMG 安装 Ioser 到本次验收目录，再创建专用 iPhone Simulator。它通过安装版 Ioser 安装和升级 TestLab，使用同一 WDA 测试登录、计划、头像、日记及密码修改，最后验证稳定性规则、逐步截图和 HTML 报告。构建日志和验收结果保存在 `release/testlab-*/`。本流程按实际宿主架构运行，Apple Silicon 和 Intel 需要分别验收。
 
-传入 `--package-only` 可先构建并校验 DMG。之后可用环境变量 `IOSER_TESTLAB_DMG` 指定已有 DMG 的绝对路径，再执行模拟器验收。
+传入 `--package-only` 会构建并挂载 DMG，使用其中的 Ioser 可执行文件验证包内依赖，并通过 `sharp` 实际读写 PNG。
+可用环境变量 `IOSER_TESTLAB_DMG` 指定已有 DMG 的绝对路径执行同样的检查或完整模拟器验收。

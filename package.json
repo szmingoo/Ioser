@@ -60,7 +60,25 @@
     },
     "files": [
       "dist/**/*",
-      "package.json"
+      "package.json",
+      "!node_modules/sharp{,/**}",
+      "!node_modules/@img/sharp-*{,/**}",
+      "!node_modules/@img/colour{,/**}",
+      "!node_modules/detect-libc{,/**}",
+      "!node_modules/semver{,/**}",
+      {
+        "from": "node_modules",
+        "to": "node_modules",
+        "filter": [
+          "sharp/package.json",
+          "sharp/LICENSE",
+          "sharp/dist/**/*",
+          "@img/sharp-*/**/*",
+          "@img/colour/**/*",
+          "detect-libc/**/*",
+          "semver/**/*"
+        ]
+      }
     ],
     "extraResources": [
       {
@@ -120,11 +138,13 @@
     ],
     "asarUnpack": [
       "**/*.node",
+      "**/node_modules/sharp/**",
       "**/@img/**",
       "**/vendor/**",
       "**/@midscene/ios/**",
       "**/pdfjs-dist/**"
     ],
+    "afterPack": "./scripts/verify-packaged-runtime.cjs",
     "npmRebuild": false,
     "mac": {
       "target": [

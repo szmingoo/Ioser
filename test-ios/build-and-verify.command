@@ -32,7 +32,7 @@ if [[ ! -x "$root/.ioser-runtime/bin/node" ]] && ! command -v node >/dev/null 2>
 fi
 export PATH="$root/.ioser-runtime/bin:$PATH"
 node --version
-npm ci
+npm ci --include=optional
 
 # Build a local validation installer without using an existing signing identity.
 export CSC_IDENTITY_AUTO_DISCOVERY=false
@@ -47,14 +47,15 @@ fi
 test -s "$dmg"
 /usr/bin/hdiutil verify "$dmg"
 echo "Ioser DMG：$dmg"
+mount="$(mktemp -d "${TMPDIR:-/tmp}/ioser-dmg.XXXXXX")"
+/usr/bin/hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$dmg"
+trap '/usr/bin/hdiutil detach "$mount" >/dev/null 2>&1 && rmdir "$mount" || true' EXIT
+node "$root/scripts/verify-packaged-runtime.cjs" "$mount/Ioser.app"
 if [[ "${1:-}" == --package-only ]]; then exit 0; fi
 
 /usr/bin/xcodebuild -version
 /usr/bin/xcrun --sdk iphonesimulator --show-sdk-path
 /usr/bin/xcrun simctl list runtimes
-mount="$(mktemp -d "${TMPDIR:-/tmp}/ioser-dmg.XXXXXX")"
-/usr/bin/hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$dmg"
-trap '/usr/bin/hdiutil detach "$mount" >/dev/null 2>&1 || true' EXIT
 mkdir "$output/Applications"
 /usr/bin/ditto "$mount/Ioser.app" "$output/Applications/Ioser.app"
 /usr/bin/hdiutil detach "$mount"

@@ -2,6 +2,7 @@ node_modules/
 tools/
 dist/
 release/
+/.ioser-runtime/
 .test-data/
 test-results/
 midscene_run/

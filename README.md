@@ -37,7 +37,7 @@
 使用与 Mac 芯片匹配的 Node.js 24，然后在项目根目录运行：
 
 ```sh
-npm ci
+npm ci --include=optional
 npm run doctor
 npm start
 ```
@@ -270,7 +270,8 @@ npm run pack
 - Apple Silicon：`npm run pack:arm64` → `Ioser-1.0.0-mac-arm64.dmg`
 - Intel：`npm run pack:x64` → `Ioser-1.0.0-mac-x64.dmg`
 
-应在对应架构的 Mac 上安装依赖和打包。`.github/workflows/macos.yml` 配置了两个原生构建任务，
-通过手动运行或版本标签触发；当前未连接远程仓库，也未执行云端构建。
+在对应架构的 Mac 上执行 `npm ci --include=optional` 安装依赖。打包时会用 Electron 检查包内的模块解析，
+并实际通过 `sharp` 读写 PNG。运行 `bash test-ios/build-and-verify.command --package-only` 可进一步挂载
+生成的 DMG，用其中的 Ioser 可执行文件验证模块和原生库。
 Windows 可检查、构建源码并预览桌面 UI，不能运行 iOS Simulator 或生成实际 DMG。
 构建脚本会明确拒绝 Windows 打包。正式外部分发还需要配置 macOS 应用签名和公证。
