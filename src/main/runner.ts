@@ -7,6 +7,7 @@ import { writeReports, retainedRuns, cleanOldReports } from './reports';
 import { screenshot } from './ios';
 import { deviceWdaUrl } from './ios';
 import { WdaClient } from './wda';
+import type { UiSnapshot } from './ios-ui';
 import type { Store } from './store';
 import type { Run, TestCase, Settings } from '../shared/types';
 
@@ -33,25 +34,25 @@ export class Runner {
     if (this.active.logs.length > 600) this.active.logs.splice(0, this.active.logs.length - 600);
     this.update();
   }
-  start(cases: TestCase[], deviceIds: string[], kind: 'single' | 'batch'): Run {
+  start(cases: TestCase[], deviceIds: string[], kind: 'single' | 'batch', onView?: (view: UiSnapshot) => void): Run {
     if (this.active) throw new Error('已有测试正在执行，请先停止或等待完成。');
     const run: Run = { id: randomUUID(), kind, startedAt: new Date().toISOString(), deviceIds, status: 'running', results: deviceIds.flatMap(deviceId => cases.map(c => ({ ...c, deviceId, status: 'pending' as const }))), logs: [] };
     this.active = run; this.cancelled = false;
     this.store.runs.unshift(run); this.update(true);
-    this.completion = this.execute(cases, structuredClone(this.store.settings)).catch(error => {
+    this.completion = this.execute(cases, structuredClone(this.store.settings), onView).catch(error => {
       run.error = String(error.message); run.status = 'failed';
       for (const result of run.results) if (['pending', 'running'].includes(result.status)) result.status = 'skipped';
       run.finishedAt = new Date().toISOString();
     }).then(() => this.finish(run)).finally(() => { this.active = undefined; });
     return run;
   }
-  private async execute(cases: TestCase[], settings: Settings) {
+  private async execute(cases: TestCase[], settings: Settings, onView?: (view: UiSnapshot) => void) {
     const run = this.active!;
     const queue = [...run.deviceIds];
     await Promise.all(Array.from({ length: Math.min(settings.maxConcurrency, queue.length) }, async () => {
       while (queue.length && !this.cancelled) {
         const deviceId = queue.shift()!;
-        await this.executeDevice(run, cases, deviceId, settings);
+        await this.executeDevice(run, cases, deviceId, settings, onView);
       }
     }));
     for (const result of run.results) if (result.status === 'pending') result.status = 'skipped';
@@ -68,7 +69,7 @@ export class Runner {
     if (!this.update(true)) { this.store.runs = before; return; }
     try { cleanOldReports(this.store.dataPath, before, this.store.runs); } catch { /* An open report can be removed during later cleanup. */ }
   }
-  private async executeDevice(run: Run, cases: TestCase[], deviceId: string, settings: Settings) {
+  private async executeDevice(run: Run, cases: TestCase[], deviceId: string, settings: Settings, onView?: (view: UiSnapshot) => void) {
     const reportDir = path.join(this.store.dataPath, 'reports', run.id, createHash('sha256').update(deviceId).digest('hex').slice(0, 16));
     fs.mkdirSync(reportDir, { recursive: true });
     for (const testCase of cases) {
@@ -94,6 +95,7 @@ export class Runner {
           if (message.type === 'result') {
             gotResult = true;
             Object.assign(result, { status: message.status === 'passed' ? 'passed' : 'failed', error: message.error, report: message.report, screenshot: message.screenshot });
+            if (message.view && !timedOut && !this.cancelled) onView?.(message.view);
           }
         });
         child.stdout?.on('data', chunk => this.log(`[${deviceId}] ${String(chunk).trim().slice(0, 2000)}`, settings));
@@ -119,7 +121,7 @@ export class Runner {
           this.log(`[${deviceId}] 用例 #${testCase.id}：${result.status}${result.error ? ' — ' + result.error : ''}`, settings);
           resolve();
         });
-        child.send({ testCase, settings, deviceId, deviceDataPath: this.deviceDataPath, reportDir });
+        child.send({ testCase, settings, deviceId, deviceDataPath: this.deviceDataPath, reportDir, captureView: !!onView });
       });
       if (!settings.continueOnFailure && (result.status as string) === 'failed') {
         for (const queued of run.results) if (queued.deviceId === deviceId && queued.status === 'pending') queued.status = 'skipped';

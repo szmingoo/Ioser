@@ -1,16 +1,16 @@
 import React, { useEffect, useState } from 'react';
-import { Check, ChevronLeft, ChevronRight, Eye, EyeOff, History, Image as ImageIcon, Loader2, Play, Settings2, Square, Trash2 } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Download, Eye, EyeOff, History, Image as ImageIcon, Loader2, Play, Settings2, Square, Trash2 } from 'lucide-react';
 import { selectedDeviceIds } from '../shared/devices';
 import type { Device, FigmaConnection, TestCase, VisualComparison, VisualImage } from '../shared/types';
 
 const api = window.api;
 const statusLabels: Record<VisualComparison['status'], string> = {
-  design: '正在读取 Figma 画板', running: '正在执行用例', comparing: '正在生成差异图',
+  design: '正在读取 Figma 画板', running: '正在执行用例', comparing: '正在分析界面差异',
   completed: '对比完成', failed: '对比失败', stopped: '已停止'
 };
 const inProgress = (record: VisualComparison) => ['design', 'running', 'comparing'].includes(record.status);
 const errorText = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause)).replace(/^Error invoking remote method '[^']+': Error: /, '');
-const imageLabels: Record<VisualImage, string> = { design: 'Figma 画板', screenshot: '设备截图', difference: '差异图' };
+const imageLabels: Record<VisualImage, string> = { design: 'Figma 画板', screenshot: '设备截图', difference: '按比例差异图', heatmap: '像素差异热力图' };
 const imageKeys = Object.keys(imageLabels) as VisualImage[];
 const historyPageSize = 20;
 function frameLabel(url: string) {
@@ -69,6 +69,59 @@ export function FigmaConfigPage() {
         <button className="button primary" disabled={!connection || pending || !token.trim()} onClick={() => void action(() => save(token.trim()))}><Check size={15}/>保存令牌</button></div>
       </footer>
     </section>
+  </>;
+}
+
+const categoryLabels: Record<string, string> = {
+  layout: '页面布局', size: '组件尺寸', spacing: '间距', alignment: '对齐', shape: '组件形态',
+  missing: '组件缺失', extra: '多余组件', typography: '字体排版', content: '文字与提示信息',
+  color: '颜色', asset: '图标与图片', state: '组件状态'
+};
+const severityLabels: Record<string, string> = { high: '严重', medium: '一般', low: '轻微' };
+const metricLabels: Record<string, string> = { x: '横向位置', y: '纵向位置', width: '宽度', height: '高度', text: '文字内容', fontSize: '字号', fontFamily: '字体', color: '颜色', clickable: '可点击状态', enabled: '启用状态' };
+
+function VisualAnalysis({ analysis, record, onOpenFrame }: { analysis: NonNullable<VisualComparison['result']>; record: VisualComparison; onOpenFrame: (url: string) => void }) {
+  const [filter, setFilter] = useState<'all' | 'high' | 'medium' | 'low'>('all');
+  const [tab, setTab] = useState<'issues' | 'measurements' | 'pixels'>('issues');
+  const issues = filter === 'all' ? analysis.issues : analysis.issues.filter(issue => issue.severity === filter);
+  const pixel = analysis.pixel;
+  return <>
+    <div className="visual-summary"><div><strong>对比结论 · {analysis.comparable ? `${analysis.issues.length} 项差异` : '页面不可比'}</strong>{analysis.comparable && <span>严重 {analysis.counts.high} · 一般 {analysis.counts.medium} · 轻微 {analysis.counts.low}</span>}</div>
+      <p>{analysis.summary}</p>
+      <small>{analysis.limitation} · 模型：{analysis.modelName}</small></div>
+    {analysis.warnings.map((warning, index) => <p key={index} className="error-banner" role="status">{warning}</p>)}
+    <div className="visual-tabs" role="tablist">
+      <button role="tab" aria-selected={tab === 'issues'} className={tab === 'issues' ? 'active' : ''} onClick={() => setTab('issues')}>差异详情（{analysis.issues.length}）</button>
+      <button role="tab" aria-selected={tab === 'measurements'} className={tab === 'measurements' ? 'active' : ''} onClick={() => setTab('measurements')}>视图实测（{analysis.measurements.length}）</button>
+      <button role="tab" aria-selected={tab === 'pixels'} className={tab === 'pixels' ? 'active' : ''} onClick={() => setTab('pixels')}>像素与 SSIM</button>
+    </div>
+    {tab === 'issues' && <>
+      <div className="visual-filter" aria-label="按严重程度筛选">
+        {(['all', 'high', 'medium', 'low'] as const).map(level => <button key={level} className={filter === level ? 'active' : ''} aria-pressed={filter === level} onClick={() => setFilter(level)}>{level === 'all' ? '全部' : severityLabels[level]}</button>)}
+      </div>
+      {issues.length ? <div className="visual-issues">{issues.map(issue => <article key={issue.id} className={`visual-issue ${issue.severity}`}>
+        <header><strong>#{issue.id} {issue.title}</strong><span>{severityLabels[issue.severity]} · {categoryLabels[issue.category] || issue.category} · {issue.source === 'view' ? '视图层级实测' : '视觉模型（需复核）'}</span></header>
+        <p>位置：{issue.location}</p>
+        <p><strong>设计预期：</strong>{issue.expected}</p>
+        <p><strong>实际情况：</strong>{issue.actual}</p>
+        <p><strong>修改建议：</strong>{issue.suggestion}</p>
+        {issue.nodeId && <p><small>Figma 节点：{issue.nodeId}{issue.metric ? ` · ${metricLabels[issue.metric] || issue.metric}` : ''}</small></p>}
+        <div className="visual-issue-regions">
+          {issue.designRegion && <button className="text-link" onClick={() => onOpenFrame(record.figmaUrl)}>设计图区域 {Math.round(issue.designRegion.x)}%,{Math.round(issue.designRegion.y)}%</button>}
+          {issue.actualRegion && <span>截图区域 {Math.round(issue.actualRegion.x)}%,{Math.round(issue.actualRegion.y)}%</span>}
+        </div>
+      </article>)}</div> : <p>{analysis.comparable ? '当前筛选下没有差异项。' : '页面不可比，差异指标仅供参考。'}</p>}
+    </>}
+    {tab === 'measurements' && (analysis.measurements.length ? <div className="visual-table"><table>
+      <thead><tr><th scope="col">控件</th><th scope="col">属性</th><th scope="col">设计值</th><th scope="col">实际值</th><th scope="col">结果</th></tr></thead>
+      <tbody>{analysis.measurements.map((measurement, index) => <tr key={index}><td>{measurement.name}<br/><small>{measurement.selector}</small></td><td>{measurement.property}</td><td>{measurement.expected}</td><td>{measurement.actual}</td><td>{measurement.passed ? '一致' : `差异 ${measurement.delta}`}</td></tr>)}</tbody>
+    </table></div> : <p>没有可实测的匹配控件，结果以视觉模型判断为主。</p>)}
+    {tab === 'pixels' && pixel && <div className="visual-pixels">
+      <p>整图差异 <strong>{pixel.diffPercent === null ? '—' : `${pixel.diffPercent.toFixed(2)}%`}</strong> · SSIM <strong>{pixel.ssim === null ? '—' : pixel.ssim.toFixed(4)}</strong> · 颜色容差 {pixel.colorThreshold}/255 · {pixel.comparedPixels} 个可比较像素</p>
+      {pixel.warnings.map((warning, index) => <p key={index} className="error-banner" role="status">{warning}</p>)}
+      <div className="visual-table"><table><thead><tr><th scope="col">区域</th><th scope="col">差异比例</th><th scope="col">SSIM</th><th scope="col">可比较像素</th></tr></thead>
+        <tbody>{pixel.regions.map(region => <tr key={region.id}><td>{region.name}</td><td>{region.diffPercent === null ? '—' : `${region.diffPercent.toFixed(2)}%`}</td><td>{region.ssim === null ? '—' : region.ssim.toFixed(4)}</td><td>{region.compared}</td></tr>)}</tbody></table></div>
+    </div>}
   </>;
 }
 
@@ -174,7 +227,7 @@ export function VisualComparisonPage({ cases, devices, preferredDevices, busy, c
       <header><h2 id="visual-history-title">历史记录</h2></header>
       {!recordsLoaded ? <p role="status">正在读取历史记录…</p> : !records.length ? <p>暂无 UI 对比记录。</p> : <>
         <div className="visual-history-table"><table>
-          <thead><tr><th scope="col">测试时间</th><th scope="col">用例</th><th scope="col">设备</th><th scope="col">Figma 画板</th><th scope="col">状态</th><th scope="col">像素差异</th><th scope="col">操作</th></tr></thead>
+          <thead><tr><th scope="col">测试时间</th><th scope="col">用例</th><th scope="col">设备</th><th scope="col">Figma 画板</th><th scope="col">状态</th><th scope="col">缩放后差异</th><th scope="col">操作</th></tr></thead>
           <tbody>{records.slice(visibleHistoryPage * historyPageSize, (visibleHistoryPage + 1) * historyPageSize).map(record => <tr key={record.id} className={record.id === selectedId ? 'selected' : undefined}>
             <td><time dateTime={record.startedAt}>{new Date(record.startedAt).toLocaleString('zh-CN')}</time></td>
             <td>#{record.caseId} · {record.caseName}</td>
@@ -194,11 +247,15 @@ export function VisualComparisonPage({ cases, devices, preferredDevices, busy, c
     </section>}
     {result && <section className="config-card visual-result" id="visual-detail" aria-label="对比详情">
         <div className="visual-result-title"><div><h2>#{result.caseId} · {result.caseName}</h2><p>{result.deviceLabel} · {statusLabels[result.status]} · <button className="text-link" title={result.figmaUrl} onClick={() => openFrame(result.figmaUrl)}>{frameLabel(result.figmaUrl)}</button></p></div>
-          {result.differencePercent !== undefined && <strong>像素差异 {result.differencePercent.toFixed(2)}%</strong>}</div>
+          <div className="button-group">
+            {result.differencePercent !== undefined && <strong>缩放后差异 {result.differencePercent.toFixed(2)}%</strong>}
+            {result.reportReady && <button className="button" disabled={pending} onClick={() => void perform(() => api.visualReport(result.id))}><Download size={15}/>下载报告</button>}
+          </div></div>
         <div className="visual-frame-link"><span>Figma 画板链接</span><code>{result.figmaUrl}</code><button className="text-link" type="button" onClick={() => openFrame(result.figmaUrl)}>打开画板</button></div>
         {result.caseError && <p className="error-banner" role="alert">用例执行失败，截图可能来自失败步骤。{result.caseError}</p>}
         {result.error && <p className="error-banner" role="alert">{result.error}</p>}
-        {imageMap && <div className="visual-images">{imageKeys.map(name => <figure key={name}>
+        {result.result && <VisualAnalysis key={result.id} record={result} analysis={result.result} onOpenFrame={openFrame}/>}
+        {imageMap && <div className="visual-images">{imageKeys.filter(name => name !== 'heatmap' || !!imageMap.heatmap).map(name => <figure key={name}>
           <figcaption>{imageLabels[name]}<small>{name === 'design' ? result.designSize : name === 'screenshot' ? result.screenshotSize : ''}</small></figcaption>
           {imageMap[name] ? <button type="button" className="visual-image" onClick={() => setPreview(name)} aria-label={'放大' + imageLabels[name]}><img src={imageMap[name]} alt={imageLabels[name]}/></button>
             : <div className="visual-image-placeholder"><ImageIcon size={22}/>暂无图片</div>}

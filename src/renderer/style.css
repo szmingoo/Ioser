@@ -147,3 +147,32 @@
 .unified-model .form-note svg,.unified-model .connection-reply svg{vertical-align:middle;margin-right:6px}
 .figma-verified-link{display:flex;align-items:center;gap:10px;margin:10px 0 0;padding:9px 12px;border:1px solid #d6c8e5;border-radius:6px;background:#faf7ff;color:#5e506c;font-size:12px;overflow-wrap:anywhere}
 .visual-frame-link{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:0 0 14px;padding:9px 12px;border:1px solid #e8dff1;border-radius:7px;background:#fbf9fe;font-size:11px;color:#8a779a}
+
+.visual-result-title .button-group strong{align-self:center;font-size:13px;color:#6b4f9e}
+.visual-summary{background:#f4f0fb;border:1px solid #e4dbf5;border-radius:12px;padding:14px 18px;margin:4px 0 16px}
+.visual-summary>div{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}
+.visual-summary strong{font-size:14px;color:#563c86}
+.visual-summary span{font-size:12px;color:#7c6599}
+.visual-summary p{margin:8px 0;color:#4c415c;line-height:1.7;overflow-wrap:anywhere;font-size:13px}
+.visual-summary small{display:block;color:#8a769f;font-size:11px;line-height:1.6}
+.visual-tabs{display:flex;gap:6px;border-bottom:1px solid #ece5f4;margin:18px 0 12px}
+.visual-tabs button{border:0;background:transparent;padding:9px 14px;cursor:pointer;color:#7c6b8f;font-size:13px;border-bottom:2px solid transparent}
+.visual-tabs button.active{color:#6b4fc0;border-bottom-color:#6b4fc0}
+.visual-filter{display:flex;gap:6px;margin-bottom:12px}
+.visual-filter button{border:1px solid #e3dbeb;background:#fff;color:#7b688f;border-radius:16px;padding:4px 12px;cursor:pointer;font-size:12px}
+.visual-filter button.active{background:#6d54d9;color:#fff;border-color:#6d54d9}
+.visual-issues{display:grid;gap:12px}
+.visual-issue{border:1px solid #e7e0ee;border-left:3px solid #b6a4c8;border-radius:10px;padding:12px 16px;background:#fff}
+.visual-issue.high{border-left-color:#d33d5c}.visual-issue.medium{border-left-color:#d99130}.visual-issue.low{border-left-color:#6b9c5a}
+.visual-issue header{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:baseline;margin-bottom:6px}
+.visual-issue header strong{font-size:13px;color:#3e334c}
+.visual-issue header span{font-size:11px;color:#8a769f}
+.visual-issue p{margin:4px 0;font-size:12px;color:#584b68;line-height:1.65;overflow-wrap:anywhere}
+.visual-issue-regions{display:flex;gap:14px;font-size:11px;color:#8a769f;margin-top:8px}
+.visual-table{overflow-x:auto}
+.visual-table table{width:100%;border-collapse:collapse;font-size:12px}
+.visual-table th,.visual-table td{border:1px solid #ece5f4;padding:7px 10px;text-align:left;color:#584b68}
+.visual-table th{background:#f7f3fb;color:#6b4f9e;font-weight:500}
+.visual-table small{color:#9b8aab;font-size:11px}
+.visual-pixels p{font-size:12px;color:#584b68}
+.visual-pixels strong{color:#563c86}

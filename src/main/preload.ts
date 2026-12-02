@@ -10,6 +10,7 @@ const api: Api = {
   visualStart: (link, caseId, deviceId) => ipcRenderer.invoke('visual:start', link, caseId, deviceId),
   visualStop: id => ipcRenderer.invoke('visual:stop', id),
   visualImage: (id, name) => ipcRenderer.invoke('visual:image', id, name),
+  visualReport: id => ipcRenderer.invoke('visual:report', id),
   saveProject: project => ipcRenderer.invoke('project:save', project),
   importRequirement: () => ipcRenderer.invoke('requirement:import'),
   generate: requirement => ipcRenderer.invoke('generate', requirement),

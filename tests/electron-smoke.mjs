@@ -163,6 +163,7 @@ try {
   await page.getByRole('button', { name: 'UI 对比', exact: true }).click();
   await page.getByRole('heading', { name: 'UI 对比', exact: true }).waitFor();
   await page.getByRole('button', { name: '历史记录', exact: true }).click();
+  await page.getByText('暂无 UI 对比记录。', { exact: true }).waitFor();
   await page.locator('.sidebar').getByRole('button', { name: 'Figma 连接配置', exact: true }).click();
   const token = page.getByLabel('Figma 个人访问令牌', { exact: true });
   await token.fill('fixture-token-for-storage');
@@ -186,6 +187,21 @@ try {
     vision: { baseUrl, model: 'legacy-vision-model', family: 'minicpm-v', encryptedKey },
   };
   fs.writeFileSync(settingsFile, JSON.stringify(legacy));
+  const visualId = '5c308bb3-6b6b-43fa-a913-f66409565153';
+  const visualFolder = path.join(directory, 'visual-comparisons', visualId);
+  fs.mkdirSync(visualFolder, { recursive: true });
+  fs.writeFileSync(path.join(visualFolder, 'comparison.json'), JSON.stringify({
+    id: visualId, figmaUrl: 'https://www.figma.com/design/FixtureKey?node-id=1-2', caseId: 1, caseName: '对比报告用例',
+    deviceLabel: 'iPhone fixture', status: 'completed', startedAt: new Date().toISOString(), reportReady: true,
+    result: {
+      comparable: true, summary: '页面背景有差异', warnings: [], counts: { high: 0, medium: 1, low: 0 }, modelName: 'fixture-vision', limitation: '基于 iOS 无障碍树和截图',
+      issues: [{ id: 1, title: '背景颜色不同', severity: 'medium', category: 'color', source: 'visual' }],
+      measurements: [{ name: '标题', selector: 'title', property: '横向位置', expected: '10.0%', actual: '10.0%', passed: true }],
+      pixel: { diffPercent: 5, ssim: 0.95, colorThreshold: 16, comparedPixels: 100, warnings: [], regions: [] }
+    }
+  }));
+  const visualHtml = '<!doctype html><title>测试对比报告</title>';
+  fs.writeFileSync(path.join(visualFolder, 'report.html'), visualHtml);
   app = await electron.launch({ args: ['.'], env });
   page = await app.firstWindow();
   page.on('pageerror', error => errors.push(error.message));
@@ -206,6 +222,20 @@ try {
   const modelBackup = fs.readFileSync(settingsFile + '.legacy-models-backup', 'utf8');
   assert.deepEqual(JSON.parse(modelBackup), legacy);
   assert.doesNotMatch(modelBackup, /fixture-legacy-key/);
+  await page.getByRole('button', { name: 'UI 对比', exact: true }).click();
+  await page.getByRole('button', { name: '历史记录', exact: true }).click();
+  await page.getByRole('button', { name: '查看详情', exact: true }).click();
+  await page.getByText('背景颜色不同', { exact: false }).waitFor();
+  await page.getByRole('tab', { name: '视图实测（1）' }).click();
+  await page.getByRole('cell', { name: '横向位置' }).waitFor();
+  await page.getByRole('tab', { name: '像素与 SSIM' }).click();
+  await page.getByText('0.9500', { exact: true }).waitFor();
+  const visualExport = path.join(directory, 'visual-export.html');
+  await app.evaluate(({ dialog }, filePath) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath }); }, visualExport);
+  const downloadReport = page.getByRole('button', { name: '下载报告', exact: true });
+  await downloadReport.click();
+  await downloadReport.and(page.locator(':enabled')).waitFor();
+  assert.equal(await fs.promises.readFile(visualExport, 'utf8'), visualHtml);
   await page.getByRole('button', { name: '测试用例', exact: true }).click();
   await page.getByRole('button', { name: '导入用例', exact: true }).click();
   const caseForm = page.getByRole('dialog');
@@ -234,5 +264,5 @@ try {
   assert.equal(await page.getByLabel('MobSF API Key', { exact: true }).inputValue(), 'test-only-navigation-key', 'encrypted key survives restart');
   await page.screenshot({ path: 'test-results/security-config-collapsed.png', fullPage: true });
   assert.deepEqual(errors, []);
-  console.log('Electron UI smoke passed: cases, service settings, ZAP import/filter/export/history, sidebar navigation, Simulator .app, performance and stability.');
+  console.log('Electron UI smoke passed: cases, service settings, UI comparison and export, ZAP import/filter/export/history, sidebar navigation, Simulator .app, performance and stability.');
 } finally { await app.close(); await new Promise(resolve => { service.close(resolve); service.closeAllConnections(); }); }

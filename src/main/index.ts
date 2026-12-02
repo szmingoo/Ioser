@@ -5,6 +5,7 @@ import { atomicWrite } from './atomic-write';
 import { FigmaConfiguration } from './figma-config';
 import { figmaFrame, figmaPng } from './figma';
 import { VisualComparisons } from './visual-comparison';
+import type { UiSnapshot } from './ios-ui';
 import { testZapConnection } from './zap-client';
 import { deployLocalService, localServiceUrl } from './local-services';
 import path from 'node:path';
@@ -167,16 +168,24 @@ function registerIpc() {
     if (!store.settings.model.model) throw new Error('请先配置 Midscene 模型。');
     const testCase = store.project.cases.find(item => item.id === caseId);
     if (!testCase?.steps.trim() || !testCase.expected.trim() || /执行前请替换/.test(testCase.steps)) throw new Error('请选择内容完整、已补充测试数据的用例。');
-    return visualComparisons.start(link, structuredClone(testCase), ready, figmaConfiguration.token, () => {
+    const selectedCase = structuredClone(testCase);
+    return visualComparisons.start(link, selectedCase, ready, figmaConfiguration.token, () => {
       if (database.config.enabled) checkDeployment('postgres');
       checkApplicationChange(device.id);
       if (stabilityRunner.active || securityScanner.activeRuntimeDeviceId || !store.settings.model.model) throw new Error('测试环境已变化，请检查后重试。');
-      const run = runner.start([testCase], [device.id], 'single');
-      return { run, done: runner.completion!, stop: () => runner.active?.id === run.id ? runner.stop() : Promise.resolve() };
+      const model = structuredClone(store.settings.model);
+      let view: UiSnapshot | undefined;
+      const run = runner.start([selectedCase], [device.id], 'single', snapshot => { view = snapshot; });
+      return { run, done: runner.completion!, stop: () => runner.active?.id === run.id ? runner.stop() : Promise.resolve(), model, view: () => view };
     });
   });
   handle('visual:stop', id => visualComparisons.stop(id));
   handle('visual:image', (id, image) => visualComparisons.image(id, image));
+  handle('visual:report', async id => {
+    const file = visualComparisons.reportFile(id);
+    const selected = await dialog.showSaveDialog(win, { title: '下载 UI 对比报告', defaultPath: `UI对比报告-${id.slice(0, 8)}.html`, filters: [{ name: 'HTML 报告', extensions: ['html'] }] });
+    if (!selected.canceled && selected.filePath) await fs.promises.copyFile(file, selected.filePath);
+  });
   handle('state', snapshot);
   handle('project:save', async project => {
     const validated = validateProject(project);

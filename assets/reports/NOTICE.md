@@ -4,7 +4,7 @@
 `kea2/report/templates/bug_report_template.html` template.
 Source: https://github.com/ecnusse/Kea2
 Official source commit: `a294f566527aacf629a0793c53e70fb020824d0e`.
-The full unmodified reporting source snapshot is in `third_party/kea2-report/`.
+The original implementation is in `kea2/report/` at the pinned revision.
 
 The Kea2 Revised License is retained in `LICENSE.kea2`. It restricts the
 template and derived work to internal use and prohibits distribution to

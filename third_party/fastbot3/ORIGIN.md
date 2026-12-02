@@ -3,8 +3,9 @@
 Source: https://github.com/zhangzhao4444/Fastbot3/tree/177807df60a8281921435462fe7b98910ad5fcfc/android/native/agent
 
 This exact commit is recorded in Kea2's assets/fastbot3-build.json at its pinned
-revision. Author of DoubleSarsaAgent and ReuseDecisionTuning: Zhao Zhang.
-The unchanged C++ files and Fastbot Revised License are retained here.
+revision. Zhao Zhang authored DoubleSarsaAgent and ReuseDecisionTuning.
+The pinned source link above contains the original C++ implementation.
+The Fastbot Revised License is retained in `LICENSE`.
 
 src/main/double-sarsa.ts adapts calculateAlphaByVisitCount, the five-step
 updateQValues loop (independent Q-table choice per historical action and bootstrap

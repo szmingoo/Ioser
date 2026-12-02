@@ -63,7 +63,8 @@ const worker = path.join(testRoot, 'fake-worker.cjs');
 fs.writeFileSync(worker, `process.once('message', async input => {
 process.send({type:'log',message:'START '+Date.now()});
 if (input.testCase.steps==='hang') return setInterval(()=>{},1000);
-setTimeout(()=>process.send({type:'result',status:input.testCase.steps==='fail'?'failed':'passed',error:input.testCase.steps==='fail'?'assertion failed':undefined},()=>process.exit(0)),140);
+const view = input.captureView ? { nodes: [{ kind: 'XCUIElementTypeStaticText', text: 'UI fixture' }] } : undefined;
+setTimeout(()=>process.send({type:'result',status:input.testCase.steps==='fail'?'failed':'passed',error:input.testCase.steps==='fail'?'assertion failed':undefined,view},()=>process.exit(0)),140);
 });`);
 function runnerStore(settings = {}) {
   return { dataPath: testRoot, project: { cases: [{ id: 1 }, { id: 2 }] }, settings: { model: { apiKey: '' }, maxConcurrency: 2, continueOnFailure: true, caseTimeout: 5, ...settings }, runs: [], pendingRunIds: [], save() {} };
@@ -99,6 +100,16 @@ test('a blocked workspace write keeps publishing run progress and can recover at
   assert.equal(run.results[0].status, 'passed');
   assert.equal(run.persistenceWarning, undefined);
   assert(saves >= 2);
+});
+test('optional case view is delivered to the comparison caller and stays outside run history', async () => {
+  const store = runnerStore();
+  const runner = new Runner(store, 'unused', worker, () => {});
+  let view;
+  const run = runner.start([{ id: 1, steps: 'pass', expected: 'ok' }], ['device-a'], 'single', snapshot => { view = snapshot; });
+  await runner.completion;
+  assert.equal(view?.nodes[0].text, 'UI fixture');
+  assert.equal(run.results[0].status, 'passed');
+  assert.doesNotMatch(JSON.stringify(store.runs), /UI fixture/);
 });
 test('failed case stops only its own device queue when configured', async () => {
   const runner = new Runner(runnerStore({ continueOnFailure: false }), 'unused', worker, () => {});

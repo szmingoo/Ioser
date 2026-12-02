@@ -5,14 +5,15 @@ import { WdaClient } from './wda';
 import { redact } from './domain';
 import { createMiniCpmClient, executeMiniCpmSteps } from './minicpm';
 import { midsceneModelFamily, usesMiniCpmAdapter } from '../shared/model-config';
-import { captureUiSnapshot } from './ios-ui';
+import { captureUiSnapshot, type UiSnapshot } from './ios-ui';
 import type { CaseProgress, Settings, TestCase } from '../shared/types';
 
-process.once('message', async (input: { testCase: TestCase; settings: Settings; deviceId: string; deviceDataPath: string; reportDir: string }) => {
-  const { testCase, settings, deviceId, deviceDataPath, reportDir } = input;
+process.once('message', async (input: { testCase: TestCase; settings: Settings; deviceId: string; deviceDataPath: string; reportDir: string; captureView?: boolean }) => {
+  const { testCase, settings, deviceId, deviceDataPath, reportDir, captureView } = input;
   let agent: import('@midscene/ios').IOSAgent | undefined;
   let client: WdaClient | undefined;
   let error: string | undefined, report: string | undefined, screenshotFile: string | undefined;
+  let view: UiSnapshot | undefined;
   const log = (message: string) => process.send?.({ type: 'log', message });
   let currentProgress: CaseProgress = { phase: 'preparing', message: '正在连接 Simulator…' };
   const progress = (update: Partial<CaseProgress>) => { currentProgress = { ...currentProgress, ...update }; process.send?.({ type: 'progress', progress: currentProgress }); };
@@ -55,8 +56,14 @@ process.once('message', async (input: { testCase: TestCase; settings: Settings; 
     phase('finishing', '正在保存截图和报告…');
     try { screenshotFile = path.join(reportDir, `case-${testCase.id}.png`); await fs.writeFile(screenshotFile, await screenshot(deviceDataPath, deviceId)); }
     catch (cause: any) { screenshotFile = undefined; log(`未保存截图：${cause.message}`); }
+    if (captureView && screenshotFile && client?.sessionId) {
+      try {
+        const snapshot = await captureUiSnapshot(client);
+        view = { nodes: snapshot.nodes.filter(node => !/SecureTextField/.test(node.kind)).slice(0, 1000) };
+      } catch { log('未读取 WDA 可访问性树，将继续进行截图对比。'); }
+    }
     if (agent) { try { await agent.destroy(); } catch (cause: any) { error ||= `报告保存失败：${cause.message}`; } report = agent.reportFile || undefined; }
     if (client) try { await client.destroy(); } catch (cause: any) { log(`会话清理：${cause.message}`); }
   }
-  process.send?.({ type: 'result', status: error ? 'failed' : 'passed', error, report, screenshot: screenshotFile }, () => process.exit(0));
+  process.send?.({ type: 'result', status: error ? 'failed' : 'passed', error, report, screenshot: screenshotFile, view }, () => process.exit(0));
 });

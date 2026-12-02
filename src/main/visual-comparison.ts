@@ -2,13 +2,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import sharp from 'sharp';
-import type { Device, Run, TestCase, VisualComparison as Record, VisualImage } from '../shared/types';
+import type { Device, ModelConfig, Run, TestCase, VisualComparison as Record, VisualImage } from '../shared/types';
 import { redact } from './domain';
 import { figmaFrame, figmaPng } from './figma';
 import { atomicWrite } from './atomic-write';
+import type { UiSnapshot } from './ios-ui';
+import { comparePixels, compareViews, compareWithModel, fetchDesignInfo, mergeReport } from './visual-analysis';
+import { renderVisualReport } from './visual-report';
 
 const activeStatuses = new Set<Record['status']>(['design', 'running', 'comparing']);
-const imageNames: VisualImage[] = ['design', 'screenshot', 'difference'];
+const imageNames: VisualImage[] = ['design', 'screenshot', 'difference', 'heatmap'];
 const white = { r: 255, g: 255, b: 255 };
 const imageOptions = { limitInputPixels: 32 * 1024 * 1024 };
 
@@ -43,7 +46,10 @@ export async function imageDifference(design: Buffer, screenshot: Buffer) {
   };
 }
 
-type CaseExecution = { run: Run; done: Promise<void>; stop: () => Promise<void> };
+type CaseExecution = {
+  run: Run; done: Promise<void>; stop: () => Promise<void>;
+  model: ModelConfig; view: () => UiSnapshot | undefined;
+};
 type Active = { record: Record; abort: AbortController; stopCase?: () => Promise<void>; done?: Promise<void> };
 
 export class VisualComparisons {
@@ -97,12 +103,17 @@ export class VisualComparisons {
   private async compare(active: Active, frame: ReturnType<typeof figmaFrame>, token: string, execute: () => CaseExecution) {
     const { record, abort } = active;
     const directory = path.join(this.directory, record.id);
+    let modelKey = '';
     try {
-      const design = await figmaPng(frame, token, abort.signal);
+      const [design, info] = await Promise.all([
+        figmaPng(frame, token, abort.signal),
+        fetchDesignInfo(frame.fileKey, frame.nodeId, token, abort.signal)
+      ]);
       abort.signal.throwIfAborted();
       await fs.promises.writeFile(path.join(directory, 'design.png'), design);
       abort.signal.throwIfAborted();
       const execution = execute();
+      modelKey = execution.model.apiKey;
       active.stopCase = execution.stop;
       record.runId = execution.run.id;
       record.status = 'running';
@@ -112,7 +123,7 @@ export class VisualComparisons {
       const result = execution.run.results[0];
       if (!result) throw new Error('没有收到用例执行结果。');
       record.caseStatus = result.status;
-      record.caseError = result.error;
+      if (result.error) record.caseError = redact(result.error, [token, modelKey]);
       if (execution.run.status === 'cancelled') { record.status = 'stopped'; return; }
       if (!result.screenshot) throw new Error('用例未生成设备截图。');
       record.status = 'comparing';
@@ -125,12 +136,31 @@ export class VisualComparisons {
       record.differencePercent = analysis.differencePercent;
       record.designSize = analysis.designSize;
       record.screenshotSize = analysis.screenshotSize;
+      const { image: heatmap, ...pixel } = await comparePixels(design, screenshot, info);
+      abort.signal.throwIfAborted();
+      await fs.promises.writeFile(path.join(directory, 'heatmap.png'), heatmap);
+      abort.signal.throwIfAborted();
+      const view = execution.view() ?? { nodes: [] };
+      const measured = compareViews(info, view);
+      const visual = await compareWithModel(design, screenshot, info, view, measured.measurements, execution.model, abort.signal);
+      abort.signal.throwIfAborted();
+      const report = mergeReport(visual, measured, pixel, execution.model.model);
+      if (info.truncated) report.warnings.push('设计节点超过 600 个，本次仅分析前 600 个节点。');
+      record.finishedAt = new Date().toISOString();
+      atomicWrite(path.join(directory, 'report.html'), renderVisualReport({
+        report, record, designPng: design, screenshotPng: screenshot, diffPng: analysis.image, heatmapPng: heatmap
+      }));
+      record.result = report;
+      record.reportReady = true;
       record.status = 'completed';
     } catch (cause) {
       record.status = abort.signal.aborted ? 'stopped' : 'failed';
-      if (!abort.signal.aborted) record.error = redact(cause instanceof Error ? cause.message : String(cause), [token]);
+      if (!abort.signal.aborted) {
+        record.error = redact(cause instanceof Error ? cause.message : String(cause), [token, modelKey]);
+        abort.abort();
+      }
     } finally {
-      record.finishedAt = new Date().toISOString();
+      record.finishedAt ??= new Date().toISOString();
       try { this.save(record); }
       catch { record.error ||= '对比结果的记录写入失败。'; }
       this.active = undefined;
@@ -149,7 +179,14 @@ export class VisualComparisons {
     if (!this.records.has(id) || !imageNames.includes(name)) throw new Error('找不到指定的对比图片。');
     const file = path.join(this.directory, id, name + '.png');
     if (!fs.existsSync(file)) return null;
-    const preview = await sharp(file).resize(1600, 1600, { fit: 'inside', withoutEnlargement: true }).png().toBuffer();
+    const preview = await sharp(file, imageOptions).resize(1600, 1600, { fit: 'inside', withoutEnlargement: true }).png().toBuffer();
     return 'data:image/png;base64,' + preview.toString('base64');
+  }
+
+  reportFile(id: string) {
+    if (!this.records.has(id)) throw new Error('找不到指定的对比记录。');
+    const file = path.join(this.directory, id, 'report.html');
+    if (!this.records.get(id)?.reportReady || !fs.existsSync(file)) throw new Error('该对比报告尚未生成。');
+    return file;
   }
 }

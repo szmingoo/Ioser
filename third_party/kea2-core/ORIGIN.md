@@ -2,9 +2,9 @@
 
 Source: https://github.com/ecnusse/Kea2/tree/a294f566527aacf629a0793c53e70fb020824d0e/kea2
 
-The original license and unchanged execution, driver, result, log-watcher and
-syncer sources are retained alongside this file. The full reporting snapshot is
-in ../kea2-report. These are reference sources; Android dependencies are not run.
+The pinned source link above contains the original execution, driver, result,
+log watcher, and syncer sources. The original license is retained in `LICENSE`.
+See [the reporting source notes](../kea2-report/ORIGIN.md) for the report template.
 
 The review traced the launcher/options/loader into KeaTestRunner, static vs live
 drivers, invariant checks, precondition/probability/max-tries selection, property

@@ -1,14 +1,12 @@
-# Kea2 report source snapshot
+# Kea2 report source and adaptation
 
 Upstream: https://github.com/ecnusse/Kea2
 
 Commit: `a294f566527aacf629a0793c53e70fb020824d0e`
 
-`upstream/` is an unmodified snapshot of `kea2/report/`: the report generator,
-crash/screenshot/path mixins, widget coverage analysis, report merger, utilities,
-and both original Jinja templates. The upstream license is preserved as `LICENSE`.
-The snapshot is used as the implementation reference and to verify feature parity.
-It does not install or run the Android testing engine.
+The implementation references `kea2/report/` at the pinned revision, including
+the report generator, mixins, widget coverage, report merger, and Jinja templates.
+The upstream license is preserved as `LICENSE`.
 
 The desktop application's runnable template is `assets/reports/kea2-report.njk`.
 The TypeScript adapter in `src/main/kea-report.ts` supplies real iOS observations

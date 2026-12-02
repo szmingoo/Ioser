@@ -12,12 +12,37 @@ export interface PackageOperationResult { deviceId: string; error?: string }
 export interface FigmaConnection { configured: boolean; warning?: string; token?: string; verificationLink?: string }
 export interface ServiceConnectionStatus { configured: boolean; connected: boolean; message?: string }
 export interface ServiceConnectionsStatus { mobsf?: ServiceConnectionStatus; figma?: ServiceConnectionStatus }
-export type VisualImage = 'design' | 'screenshot' | 'difference';
+export type VisualImage = 'design' | 'screenshot' | 'difference' | 'heatmap';
+export interface VisualRegion { x: number; y: number; width: number; height: number }
+export interface VisualIssue {
+  id: number; category: string; severity: 'high' | 'medium' | 'low'; title: string;
+  location: string; expected: string; actual: string; suggestion: string;
+  designRegion: VisualRegion | null; actualRegion: VisualRegion | null; nodeId: string | null;
+  metric: string | null; source: 'visual' | 'view';
+}
+export interface VisualMeasurement {
+  name: string; selector: string; property: string; expected: string; actual: string;
+  delta: string; passed: boolean;
+}
+export interface VisualPixelRegion extends VisualRegion {
+  id: string; name: string; kind: 'component' | 'grid';
+  compared: number; diffPercent: number | null; ssim: number | null;
+}
+export interface VisualPixelInfo {
+  designSize: string; screenshotSize: string; colorThreshold: number; comparedPixels: number;
+  diffPercent: number | null; ssim: number | null; regions: VisualPixelRegion[]; warnings: string[];
+}
+export interface VisualAnalysisResult {
+  comparable: boolean; summary: string; issues: VisualIssue[]; warnings: string[];
+  counts: { high: number; medium: number; low: number }; scope: string[];
+  limitation: string; modelName: string; measurements: VisualMeasurement[]; pixel: VisualPixelInfo;
+}
 export interface VisualComparison {
   id: string; figmaUrl: string; caseId: number; caseName: string; deviceId: string; deviceLabel: string;
   startedAt: string; finishedAt?: string; status: 'design' | 'running' | 'comparing' | 'completed' | 'failed' | 'stopped';
   runId?: string; caseStatus?: CaseResult['status']; caseError?: string;
   differencePercent?: number; designSize?: string; screenshotSize?: string; error?: string;
+  result?: VisualAnalysisResult; reportReady?: boolean;
 }
 export interface FigmaCoverageProgress { total: number; covered: number; review: number; pending: number; unavailable: number }
 export interface SecurityConfig { baseUrl: string; apiKey: string }
@@ -84,6 +109,7 @@ export interface Api {
   visualStart(link: string, caseId: number, deviceId: string): Promise<VisualComparison>;
   visualStop(id: string): Promise<void>;
   visualImage(id: string, image: VisualImage): Promise<string | null>;
+  visualReport(id: string): Promise<void>;
   saveProject(project: Project): Promise<Project>;
   importRequirement(): Promise<{name: string; text: string} | null>;
   generate(requirement: string): Promise<TestCase[]>;
