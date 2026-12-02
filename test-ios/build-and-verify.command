@@ -64,6 +64,5 @@ rmdir "$mount"
 
 legacy="$(/bin/bash "$root/test-ios/build.sh" 1.0.1 "$output")"
 current="$(/bin/bash "$root/test-ios/build.sh" 1.0.2 "$output")"
-/usr/bin/ditto -c -k --sequesterRsrc --keepParent "$current" "$output/$(basename "$current").zip"
 echo "TestLab .app：$current"
 node "$root/test-ios/verify.mjs" "$output/Applications/Ioser.app" "$legacy" "$current" "$output"
