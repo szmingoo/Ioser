@@ -1,0 +1,8 @@
+[
+  {
+    "name": "登录页空字段校验",
+    "when": "登录",
+    "actions": [{ "type": "tap", "label": "登录" }],
+    "expect": [{ "label": "请输入账号", "present": true }]
+  }
+]

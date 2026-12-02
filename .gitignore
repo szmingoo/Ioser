@@ -1,0 +1,17 @@
+node_modules/
+tools/
+dist/
+release/
+.test-data/
+test-results/
+midscene_run/
+.env
+.DS_Store
+*.log
+*.ipa
+*.app/
+*.p12
+*.mobileprovision
+assets/icon.icns
+assets/icon.ico
+assets/reports/vendor/

@@ -1,0 +1,158 @@
+{
+  "name": "ioser",
+  "version": "1.0.0",
+  "description": "Ioser AI-powered iOS automation testing studio for macOS",
+  "main": "dist/main.cjs",
+  "author": "Ioser",
+  "private": true,
+  "license": "UNLICENSED",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "start": "npm run build && electron .",
+    "typecheck": "tsc --noEmit",
+    "test": "node scripts/prepare-report-assets.mjs && node --test tests/*.test.mjs",
+    "test:ui": "node tests/electron-smoke.mjs",
+    "test:ios": "node scripts/prepare-report-assets.mjs && node tests/ios-smoke.mjs",
+    "doctor": "node scripts/doctor.mjs",
+    "setup:db": "node scripts/setup-db.mjs",
+    "pack": "node scripts/pack-mac.mjs",
+    "pack:arm64": "node scripts/pack-mac.mjs arm64",
+    "pack:x64": "node scripts/pack-mac.mjs x64",
+    "setup:security": "sh scripts/setup-mobsf.sh",
+    "test:security": "node tests/security-smoke.mjs",
+    "setup:zap": "sh scripts/setup-zap.sh"
+  },
+  "dependencies": {
+    "@midscene/ios": "1.18.2",
+    "@midscene/shared": "1.18.2",
+    "appium-webdriveragent": "17.1.5",
+    "bootstrap": "^5.2.3",
+    "bootstrap-icons": "^1.10.0",
+    "chart.js": "^4.5.1",
+    "fast-xml-parser": "^5.5.0",
+    "lucide-react": "1.80.0",
+    "mammoth": "1.11.0",
+    "nunjucks": "^3.2.4",
+    "pdfjs-dist": "6.5.438",
+    "pg": "^8.23.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "sharp": "^0.35.5"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/nunjucks": "^3.2.6",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0",
+    "esbuild": "^0.27.0",
+    "playwright": "^1.58.0",
+    "typescript": "^5.9.0"
+  },
+  "build": {
+    "appId": "cn.ioser.teststudio",
+    "productName": "Ioser",
+    "artifactName": "Ioser-${version}-mac-${arch}.${ext}",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "prompts",
+        "to": "prompts"
+      },
+      {
+        "from": "database",
+        "to": "database"
+      },
+      {
+        "from": "node_modules/appium-webdriveragent",
+        "to": "webdriveragent",
+        "filter": [
+          "**/*",
+          "!node_modules/**",
+          "!lib/**",
+          "!build/**"
+        ]
+      },
+      {
+        "from": "assets/reports",
+        "to": "reports"
+      },
+      {
+        "from": "assets/licenses",
+        "to": "licenses"
+      },
+      {
+        "from": "docker-compose.yml",
+        "to": "security-service/docker-compose.yml"
+      },
+      {
+        "from": "docker-compose.mobsf.yml",
+        "to": "security-service/docker-compose.mobsf.yml"
+      },
+      {
+        "from": "scripts/setup-mobsf.sh",
+        "to": "security-service/scripts/setup-mobsf.sh"
+      },
+      {
+        "from": "docs/mobsf-setup.html",
+        "to": "security-service/index.html"
+      },
+      {
+        "from": "docker-compose.zap.yml",
+        "to": "security-service/docker-compose.zap.yml"
+      },
+      {
+        "from": "scripts/setup-zap.sh",
+        "to": "security-service/scripts/setup-zap.sh"
+      },
+      {
+        "from": "docs/zap-setup.html",
+        "to": "security-service/zap-setup.html"
+      }
+    ],
+    "asarUnpack": [
+      "**/*.node",
+      "**/@img/**",
+      "**/vendor/**",
+      "**/@midscene/ios/**",
+      "**/pdfjs-dist/**"
+    ],
+    "npmRebuild": false,
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "category": "public.app-category.developer-tools",
+      "icon": "assets/icon.icns",
+      "hardenedRuntime": true,
+      "entitlements": "assets/entitlements.mac.plist",
+      "entitlementsInherit": "assets/entitlements.mac.plist",
+      "extendInfo": {
+        "NSLocalNetworkUsageDescription": "连接本机或局域网 WebDriverAgent，自动化测试 iPhone 应用。"
+      }
+    },
+    "dmg": {
+      "title": "Ioser ${version}",
+      "contents": [
+        {
+          "x": 130,
+          "y": 180
+        },
+        {
+          "x": 410,
+          "y": 180,
+          "type": "link",
+          "path": "/Applications"
+        }
+      ]
+    }
+  }
+}

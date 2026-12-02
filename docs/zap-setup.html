@@ -1,0 +1,10 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>Ioser · ZAP 连接与报告</title>
+<style>body{max-width:900px;margin:45px auto;padding:24px;font:15px/1.9 -apple-system,sans-serif;color:#51415e}h1,h2{color:#7957cc}pre{background:#f6f2fb;padding:18px;white-space:pre-wrap;overflow-wrap:anywhere;border-radius:8px}</style>
+<h1>ZAP 连接与报告</h1>
+<h2>部署本机服务</h2><p>启动 Docker Desktop，在“项目设置 → ZAP 连接配置”点击“部署环境”。服务可访问后，Ioser 会填写并加密保存地址和 API Key。已有 ZAP 服务也可以手动配置，点击“保存并测试连接”查看版本。</p>
+<p>随附配置使用 ZAP 2.17.0，监听及健康检查端口均为 18082。Docker Desktop 根据 Mac 芯片选择镜像。数据保存在独立的 <code>ioser-zap_ioser-zap-data</code> 卷。</p>
+<h2>命令行部署</h2><p>源码目录可运行：</p><pre>npm run setup:zap</pre><p>安装版可以运行：</p><pre>sh "/Applications/Ioser.app/Contents/Resources/security-service/scripts/setup-zap.sh"</pre>
+<p>终端部署使用 <code>~/Library/Application Support/Ioser/zap-service.env</code> 保存本机 API Key。已有连接配置时，在项目设置中填写对应的凭据。可用 <code>docker ps --filter name=ioser-zap</code> 查看状态。</p>
+<h2>检查指定接口</h2><p>在“安全扫描”选择“ZAP 接口检查”，选定已启动的 Simulator、已安装应用和接口地址。ZAP 向指定接口发送 HEAD 和 OPTIONS。鉴权 Header 或 HTTP Basic 凭据可选，使用鉴权时目标和 ZAP 服务须采用 HTTPS 或本机回环地址。Ioser 报告省略鉴权值与查询参数。ZAP 会话本身可能保留请求。</p>
+<h2>导入已有报告</h2><p>在“安全扫描”点击“导入 ZAP 报告”，选择 ZAP 的 Traditional JSON Report 或 Traditional JSON Report with Requests and Responses，大小不超过 20 MB，编码为 UTF-8。导入可离线完成。历史记录中可筛选告警、查看受影响地址和修复建议、打开 HTML 或导出 JSON 摘要。摘要省略请求响应原文和 URL 查询参数。</p>
+</html>

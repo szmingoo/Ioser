@@ -1,0 +1,163 @@
+export interface TestCase { id: number; name: string; steps: string; expected: string }
+import type { WorkspaceModel } from './model-config';
+
+export interface ModelConfig { baseUrl: string; model: string; apiKey: string }
+export interface Settings { model: WorkspaceModel; caseTimeout: number; continueOnFailure: boolean; packageName: string; maxConcurrency: number }
+export interface Device { id: string; state: string; label: string; aliases?: string[]; simulatorState?: string; wdaUrl?: string; modelIdentifier?: string }
+export interface SimulatorApp { path: string; bundleId: string; name: string; version: string; minimumOS?: string; architectures: string[] }
+export type DeviceLogBuffer = 'recent' | 'crash';
+export interface DeviceLogSnapshot { deviceId: string; buffer: DeviceLogBuffer; text: string; capturedAt: string; truncated: boolean }
+export interface InstalledApplication { packageName: string; name?: string }
+export interface PackageOperationResult { deviceId: string; error?: string }
+export interface FigmaConnection { configured: boolean; warning?: string; token?: string; verificationLink?: string }
+export interface ServiceConnectionStatus { configured: boolean; connected: boolean; message?: string }
+export interface ServiceConnectionsStatus { mobsf?: ServiceConnectionStatus; figma?: ServiceConnectionStatus }
+export type VisualImage = 'design' | 'screenshot' | 'difference';
+export interface VisualComparison {
+  id: string; figmaUrl: string; caseId: number; caseName: string; deviceId: string; deviceLabel: string;
+  startedAt: string; finishedAt?: string; status: 'design' | 'running' | 'comparing' | 'completed' | 'failed' | 'stopped';
+  runId?: string; caseStatus?: CaseResult['status']; caseError?: string;
+  differencePercent?: number; designSize?: string; screenshotSize?: string; error?: string;
+}
+export interface FigmaCoverageProgress { total: number; covered: number; review: number; pending: number; unavailable: number }
+export interface SecurityConfig { baseUrl: string; apiKey: string }
+export interface AuthHeader { key: string; value: string }
+export interface ZapScanInput { deviceId: string; packageName: string; targetUrl: string; headers: AuthHeader[] }
+export interface SecurityRuntimeInput { deviceId: string; packageName: string; options: StabilityOptions }
+export type SecurityRuntimeResult = Pick<StabilitySummary, 'id' | 'status' | 'steps' | 'stateCount' | 'crashCount' | 'anrCount' | 'ruleFailures' | 'ruleErrors' | 'finishReason' | 'figmaCoverage' | 'reportReady' | 'error'>;
+export type LocalService = 'postgres' | 'mobsf' | 'zap';
+export interface SecurityApp { id: string; name: string; size: number; bundleId: string; architectures: string[] }
+export type SecuritySeverity = 'high' | 'warning' | 'low' | 'info' | 'secure' | 'unknown';
+export interface SecurityFinding { id: string; category: string; severity: SecuritySeverity; title: string; description: string; evidence: string[]; references: string[] }
+export interface SecurityScan {
+  id: string; fileName: string; size: number; startedAt: string; finishedAt?: string;
+  status: 'running' | 'completed' | 'partial' | 'failed' | 'cancelled' | 'interrupted';
+  phase: 'preparing' | 'uploading' | 'scanning' | 'reporting' | 'exploring' | 'finished';
+  engine?: 'mobsf' | 'zap';
+  zapReport?: { siteCount: number; generatedAt?: string; version?: string };
+  zapTarget?: { deviceId: string; deviceLabel: string; endpoint: string };
+  runtime?: { deviceId: string; deviceLabel: string; result?: SecurityRuntimeResult; error?: string };
+  staticError?: string;
+  serviceUrl: string; hash?: string; packageName?: string; appName?: string; versionName?: string;
+  counts: Record<Exclude<SecuritySeverity, 'low'>, number> & { low?: number }; findingCount: number; reportReady: boolean; pdfReady: boolean;
+  error?: string; reportWarning?: string; inputKind?: 'simulator-app'; architectures?: string[]; scopeNotes?: string[];
+}
+export interface SecurityScanDetail extends SecurityScan { findings: SecurityFinding[]; logs: string[] }
+export interface SecurityState { config: SecurityConfig; credentialWarning?: string; zapConfig?: SecurityConfig; zapCredentialWarning?: string; selectedApp?: SecurityApp; activeId?: string; scans: SecurityScan[] }
+export interface PerformancePoint { at: number; elapsedMs: number; cpuPercent: number | null; memoryPercent: number; memoryPssMb: number; processCount: number }
+export interface PerformanceSummary { id: string; deviceId: string; deviceLabel: string; packageName: string; startedAt: string; stoppedAt?: string; status: 'running' | 'completed' | 'failed' | 'interrupted'; intervalMs: number; cpuMethod?: 'interval'; sampleCount: number; lastSample?: PerformancePoint; peakCpuPercent: number | null; peakMemoryPercent: number | null; peakMemoryPssMb: number | null; error?: string }
+export interface PerformanceSession extends PerformanceSummary { samples: PerformancePoint[] }
+export interface PerformanceState { activeId?: string; sessions: PerformanceSummary[] }
+export interface PerformanceUpdate { session: PerformanceSummary; sample?: PerformancePoint }
+export interface StabilityOptions { exploratory?: boolean; exerciseCrud?: boolean; figmaLink?: string; login?: { username: string; password: string }; minutes: number; throttleMs: number; maxEvents: number; monitorPerformance: boolean; takeScreenshots?: boolean; seed?: number; script?: { name: string; content: string } }
+export interface SavedStabilityScript { id: string; name: string; packageName: string; importedAt: string }
+export interface StabilitySummary {
+  id: string; deviceId: string; deviceLabel: string; packageName: string; options: StabilityOptions;
+  status: 'starting' | 'running' | 'stopping' | 'completed' | 'stopped' | 'failed' | 'interrupted';
+  startedAt: string; runningAt?: string; finishedAt?: string; engineVersion: string;
+  purpose?: 'security';
+  steps: number; crashCount: number; anrCount: number; ruleExecutions: number; ruleFailures: number; ruleErrors: number;
+  stateCount?: number; transitionCount?: number; recoveryCount?: number; screenshotErrors?: number; graphLimited?: boolean; finishReason?: string;
+  figmaCoverage?: FigmaCoverageProgress; eventsWithoutNewScreen?: number;
+  crudSteps?: import('./exploration').ExplorationCrudStep[];
+  loginResult?: { status: string; reason?: string };
+  exitCode?: number; error?: string; performanceId?: string; performanceError?: string; reportReady: boolean; nativeReportReady: boolean;
+}
+export interface StabilitySession extends StabilitySummary { logs: string[]; performance?: PerformanceSession }
+export interface StabilityState { activeId?: string; sessions: StabilitySummary[]; engine: { ready: boolean; version: string; error?: string } }
+export interface StabilityUpdate { session: StabilitySummary; logs?: string[]; sample?: PerformancePoint; performance?: PerformanceSummary }
+export interface CaseProgress { phase: 'preparing' | 'launching' | 'executing' | 'asserting' | 'finishing'; message: string; step?: number; totalSteps?: number }
+export interface CaseResult { id: number; name?: string; steps: string; expected: string; deviceId: string; status: 'pending' | 'running' | 'passed' | 'failed' | 'cancelled' | 'skipped'; error?: string; startedAt?: string; finishedAt?: string; screenshot?: string; report?: string; progress?: CaseProgress }
+export interface Run { id: string; kind: 'single' | 'batch'; startedAt: string; finishedAt?: string; deviceIds: string[]; status: 'running' | 'completed' | 'cancelled' | 'failed'; results: CaseResult[]; logs: string[]; error?: string; persistenceWarning?: string }
+export interface Project { name: string; requirementName: string; requirement: string; cases: TestCase[]; nextCaseId: number; revision?: number }
+export interface DatabaseConfig { host: string; port: number; database: string; user: string; password: string; ssl: boolean; enabled: boolean }
+export interface DatabaseState { config: DatabaseConfig; connected: boolean; initialized: boolean; error?: string }
+export interface SqlResult { command: string; rowCount: number; columns: string[]; rows: Record<string, unknown>[]; truncated: boolean }
+export interface AppState { project: Project; settings: Settings; runs: Run[]; prompt: string; promptPath: string; dataPath: string; database: DatabaseState; credentialWarnings?: string[]; modelMigration?: string; serviceConnections?: ServiceConnectionsStatus }
+export interface Api {
+  state(): Promise<AppState>;
+  figmaConnection(includeToken?: boolean): Promise<FigmaConnection>;
+  figmaSaveToken(token: string, verificationLink?: string): Promise<FigmaConnection>;
+  figmaTest(token: string, link: string): Promise<void>;
+  openFigma(url: string): Promise<void>;
+  visualComparisons(): Promise<VisualComparison[]>;
+  visualStart(link: string, caseId: number, deviceId: string): Promise<VisualComparison>;
+  visualStop(id: string): Promise<void>;
+  visualImage(id: string, image: VisualImage): Promise<string | null>;
+  saveProject(project: Project): Promise<Project>;
+  importRequirement(): Promise<{name: string; text: string} | null>;
+  generate(requirement: string): Promise<TestCase[]>;
+  cancelGeneration(): Promise<void>;
+  importCases(): Promise<TestCase[] | null>;
+  exportCases(cases: TestCase[], format: 'json' | 'md'): Promise<string | null>;
+  saveSettings(settings: Settings): Promise<Settings>;
+  testModel(config: WorkspaceModel): Promise<string>;
+  listModels(config: WorkspaceModel): Promise<string[]>;
+  savePrompt(prompt: string): Promise<string>;
+  openPrompt(): Promise<void>;
+  devices(): Promise<Device[]>;
+  connect(address: string, deviceId: string): Promise<Device[]>;
+  bootSimulator(deviceId: string): Promise<Device[]>;
+  startWda(deviceId: string): Promise<Device[]>;
+  importApp(): Promise<SimulatorApp | null>;
+  installApp(deviceId: string, appPath: string): Promise<SimulatorApp>;
+  uninstallableApplications(deviceId: string): Promise<InstalledApplication[]>;
+  uninstallApplication(deviceId: string, bundleId: string): Promise<boolean>;
+  installAppMany(deviceIds: string[], appPath: string): Promise<{ app: SimulatorApp; results: PackageOperationResult[] }>;
+  uninstallApplications(deviceIds: string[], bundleId: string): Promise<PackageOperationResult[] | null>;
+  screenshot(deviceId: string): Promise<string>;
+  deviceLogs(deviceId: string, buffer: DeviceLogBuffer): Promise<DeviceLogSnapshot>;
+  applications(deviceId: string): Promise<InstalledApplication[]>;
+  securityState(): Promise<SecurityState>;
+  securitySaveConfig(config: SecurityConfig): Promise<SecurityConfig>;
+  securityTest(config: SecurityConfig): Promise<string>;
+  securityDeploy(): Promise<SecurityConfig>;
+  securitySetupHelp(): Promise<void>;
+  zapSaveConfig(config: SecurityConfig): Promise<SecurityConfig>;
+  zapTest(config: SecurityConfig): Promise<string>;
+  zapDeploy(): Promise<SecurityConfig>;
+  zapSetupHelp(): Promise<void>;
+  zapImportReport(): Promise<SecurityScanDetail | null>;
+  zapStart(input: ZapScanInput): Promise<SecurityScanDetail>;
+  securityChooseApp(): Promise<SecurityApp | null>;
+  securityStart(appId: string): Promise<SecurityScanDetail>;
+  securityStartCombined(input: SecurityRuntimeInput): Promise<SecurityScanDetail>;
+  securityRead(id: string): Promise<SecurityScanDetail>;
+  securityCancel(id: string): Promise<SecurityScanDetail>;
+  securityReport(id: string, format: 'html' | 'pdf'): Promise<void>;
+  securityExport(id: string, format: 'html' | 'json' | 'pdf'): Promise<string | null>;
+  onSecurity(callback: (scan: SecurityScanDetail) => void): () => void;
+  performanceState(): Promise<PerformanceState>;
+  performanceRead(id: string): Promise<PerformanceSession>;
+  performanceStart(deviceId: string, packageName: string): Promise<PerformanceSession>;
+  performanceStop(id: string): Promise<PerformanceSession>;
+  onPerformance(callback: (update: PerformanceUpdate) => void): () => void;
+  stabilityState(): Promise<StabilityState>;
+  stabilityRead(id: string): Promise<StabilitySession>;
+  stabilityStart(deviceId: string, packageName: string, options: StabilityOptions): Promise<StabilitySession>;
+  stabilityStop(id: string): Promise<StabilitySession>;
+  stabilityScript(packageName: string): Promise<{ name: string; content: string } | null>;
+  stabilitySavedScript(packageName: string): Promise<{ name: string; content: string } | null>;
+  stabilityRemoveScript(packageName: string): Promise<void>;
+  stabilityScripts(): Promise<SavedStabilityScript[]>;
+  stabilityApplyScript(packageName: string, scriptId: string): Promise<NonNullable<StabilityOptions['script']>>;
+  stabilityReport(id: string, native?: boolean): Promise<void>;
+  stabilityFolder(id: string): Promise<void>;
+  onStability(callback: (update: StabilityUpdate) => void): () => void;
+  startRun(ids: number[], deviceIds: string[], kind: 'single' | 'batch'): Promise<Run>;
+  stopRun(): Promise<void>;
+  openReport(runId: string, caseId?: number, deviceId?: string): Promise<void>;
+  resultScreenshot(runId: string, caseId: number, deviceId: string): Promise<string>;
+  databaseSave(config: DatabaseConfig): Promise<DatabaseState>;
+  databaseTest(config: DatabaseConfig): Promise<string>;
+  databaseDeploy(): Promise<DatabaseState>;
+  databaseConnect(): Promise<AppState>;
+  databaseDisconnect(): Promise<AppState>;
+  databaseRefresh(): Promise<AppState>;
+  databaseInitSql(): Promise<string>;
+  databaseInitialize(): Promise<AppState>;
+  databaseSql(sql: string): Promise<SqlResult[]>;
+  openData(): Promise<void>;
+  onRun(callback: (run: Run) => void): () => void;
+}
+declare global { interface Window { api: Api } }

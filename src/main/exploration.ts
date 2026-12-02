@@ -1,0 +1,203 @@
+import { createHash } from 'node:crypto';
+import type { UiSnapshot } from './ios-ui';
+import { DoubleSarsa, reusePrior, probabilityOfNewTargets } from './double-sarsa';
+import type { ExplorationCrudStep } from '../shared/exploration';
+
+// CRUD labels are matched against WDA accessibility labels/descriptions so the
+// explorer recognises the same create/save/edit/delete controls as Androider.
+const CRUD_PATTERNS: Record<ExplorationCrudStep, RegExp> = {
+  create: /^(?:新建|新增|添加|创建)[\u4e00-\u9fff]{0,10}$|^(?:add|new|create)(?: [a-z]+){0,3}$/i,
+  save: /^(?:保存|提交|完成)[\u4e00-\u9fff]{0,8}$|^(?:save|submit|done|apply)(?: [a-z]+){0,3}$/i,
+  edit: /^(?:编辑|修改)[\u4e00-\u9fff]{0,8}$|^(?:edit|modify)(?: [a-z]+){0,3}$/i,
+  delete: /^(?:删除|移除)[\u4e00-\u9fff]{0,8}$|^(?:delete|remove)(?: [a-z]+){0,3}$/i
+};
+const CRUD_NAME_HINTS: Record<ExplorationCrudStep, Set<string>> = {
+  create: new Set(['add', 'new', 'create']),
+  save: new Set(['save', 'submit', 'done', 'apply']),
+  edit: new Set(['edit', 'modify']),
+  delete: new Set(['delete', 'remove'])
+};
+const CRUD_SENSITIVE = /\b(account|password|otp|payment|checkout|purchase|transfer|reset|clear all|delete all)\b/i;
+export function crudStepOfLabel(label: string): ExplorationCrudStep | undefined {
+  const value = (label || '').trim();
+  if (!value || CRUD_SENSITIVE.test(value)) return;
+  for (const step of Object.keys(CRUD_PATTERNS) as ExplorationCrudStep[]) {
+    if (CRUD_PATTERNS[step].test(value)) return step;
+    if (value.split(/[\s._-]+/).some(part => CRUD_NAME_HINTS[step].has(part.toLowerCase()))) return step;
+  }
+}
+export function crudStepsOfSnapshot(snapshot: UiSnapshot): ExplorationCrudStep[] {
+  const found = new Set<ExplorationCrudStep>();
+  for (const node of snapshot.nodes) {
+    if (!node.clickable || node.enabled === false) continue;
+    const step = crudStepOfLabel(node.description) || crudStepOfLabel(node.text) || crudStepOfLabel(node.resource);
+    if (step) found.add(step);
+  }
+  return [...found];
+}
+
+// WDA state graph and frontier navigation with the Fastbot3 Double SARSA
+// numerical policy adapted in double-sarsa.ts. No Android binaries are used.
+export type ExploreAction = { id: string; type: 'tap' | 'longPress'; label: string; box: number[]; kind: string } | { id: string; type: 'input'; label: string; box: number[]; text: string; kind: string } | { id: string; type: 'swipe'; direction: 'up' | 'down' | 'left' | 'right'; area?: number[] };
+type ActionRecord = { action: ExploreAction; attempts: number; failures: number; reward: number; targets: Record<string, number> };
+type StateRecord = { id: string; title: string; visits: number; actions: Map<string, ActionRecord> };
+export type Observation = { id: string; actions: ExploreAction[] };
+export function exploredControlKey(state: string, action: ExploreAction) {
+  return action.type === 'swipe' ? action.area ? `${state}:scroll:${action.area.join(',')}` : undefined : `${state}:control:${action.kind}:${frame(action.box).join(',')}`;
+}
+export function describeAction(action: ExploreAction) {
+  return action.type === 'swipe' ? `滑动：${action.direction}` : action.type === 'input' ? `输入：${action.label}` : `${action.type === 'longPress' ? '长按' : '点击'}：${action.label}`;
+}
+const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 24);
+const normalize = (value: string) => value.replace(/\b\d{1,2}:\d{2}(?::\d{2})?\b/g, '<time>').replace(/\s+/g, ' ').trim().slice(0, 150);
+const frame = (box: number[]) => box.map(value => Math.round(value / 10));
+
+export function snapshotKey(snapshot: UiSnapshot) {
+  // Editable values and clock changes must not manufacture new page states.
+  return hash(snapshot.nodes.map(node => [node.kind, normalize(/TextField|TextView/.test(node.kind) ? node.description : node.text || node.description), normalize(node.resource), frame(node.box), node.enabled !== false]).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b), 'en')));
+}
+export function possibleActions(snapshot: UiSnapshot): ExploreAction[] {
+  const actions = new Map<string, ExploreAction>();
+  for (const node of snapshot.nodes) {
+    if (!node.clickable || node.enabled === false || !/Button|Cell|Switch|Link|TabBar|TextField|Picker/.test(node.kind) || node.box.length !== 4) continue;
+    const label = normalize(node.description || node.text || node.resource || node.kind);
+    if (/TextField/.test(node.kind)) {
+      const inputLabel = normalize(node.description || node.resource || node.kind);
+      for (const text of ['Ioser123', '自动化测试', 'user@example.test']) {
+        const id = hash(['input', node.kind, inputLabel, node.resource, frame(node.box), text]);
+        actions.set(id, { id, type: 'input', label: inputLabel, text, box: [...node.box], kind: node.kind });
+      }
+      continue;
+    }
+    const id = hash(['tap', node.kind, label, normalize(node.resource), frame(node.box)]);
+    actions.set(id, { id, type: 'tap', label, box: [...node.box], kind: node.kind });
+    if (/Cell/.test(node.kind)) {
+      const longId = hash(['longPress', node.kind, label, node.resource, frame(node.box)]);
+      actions.set(longId, { id: longId, type: 'longPress', label, box: [...node.box], kind: node.kind });
+    }
+  }
+  // Include every discovered scroll region, including horizontal tabs/carousels.
+  // A bounded central gesture remains available for custom-drawn screens.
+  const areas = snapshot.scrollAreas?.length ? snapshot.scrollAreas.slice(0, 8) : [undefined];
+  for (const area of areas) for (const direction of ['up', 'down', 'left', 'right'] as const) {
+    const id = hash(['swipe', direction, area && frame(area)]);
+    actions.set(id, { id, type: 'swipe', direction, ...(area ? { area: [...area] } : {}) });
+  }
+  return [...actions.values()];
+}
+
+export class ExplorationGraph {
+  private states = new Map<string, StateRecord>();
+  private transitions = new Map<string, { from: string; action: string; to: string; count: number }>();
+  private randomState: number;
+  private stepsSinceDiscovery = 0;
+  private sameStateSteps = 0;
+  private limited = false;
+  private learning: DoubleSarsa;
+  private totalVisits = 0;
+  private reuse = new Map<string, Record<string, number>>();
+  constructor(public seed: number, private maxStates = 2000, private maxEdges = 20000) { this.randomState = seed >>> 0; this.learning = new DoubleSarsa(() => this.random()); }
+  private random() {
+    // Mulberry32, with the seed persisted alongside each real operation trace.
+    this.randomState = (this.randomState + 0x6D2B79F5) >>> 0;
+    let value = this.randomState; value = Math.imul(value ^ value >>> 15, value | 1); value ^= value + Math.imul(value ^ value >>> 7, value | 61);
+    return ((value ^ value >>> 14) >>> 0) / 4294967296;
+  }
+  observe(snapshot: UiSnapshot): Observation {
+    const id = snapshotKey(snapshot), actions = possibleActions(snapshot);
+    let state = this.states.get(id);
+    if (!state) {
+      if (this.states.size >= this.maxStates) { this.limited = true; return { id, actions }; }
+      const title = snapshot.nodes.filter(node => !node.clickable && !/TextField|TextView/.test(node.kind)).map(node => normalize(node.text || node.description)).filter(Boolean).slice(0, 2).join(' · ') || 'Page State';
+      state = { id, title, visits: 0, actions: new Map() }; this.states.set(id, state); this.stepsSinceDiscovery = 0;
+    }
+    state.visits++; this.totalVisits++;
+    for (const action of actions) if (!state.actions.has(action.id)) state.actions.set(action.id, { action, attempts: 0, failures: 0, reward: 0, targets: { ...this.reuse.get(`${id}:${action.id}`) } });
+    return { id, actions };
+  }
+  choose(current: Observation): { action: ExploreAction; reason: string } {
+    const state = this.states.get(current.id);
+    if (!state || !current.actions.length) throw new Error('当前页面没有可用的探索动作，或状态图达到数量上限。');
+    const available = current.actions.map(action => state.actions.get(action.id)!);
+    const selected = (action: ExploreAction, reason: string) => { this.learning.advance(`${current.id}:${action.id}`, this.totalVisits); return { action, reason }; };
+    // Try each currently available event before replaying an already tried one.
+    const untried = available.filter(record => record.attempts === 0);
+    const novel = untried.filter(record => !Object.keys(record.targets).length);
+    const candidates = novel.length ? novel : untried;
+    if (candidates.length) return selected(candidates[Math.floor(this.random() * candidates.length)].action, novel.length ? '优先模型中未探索动作' : '复核历史模型动作');
+    const navigation = this.frontier(current);
+    if (navigation) return selected(navigation, '沿已验证转移前往未探索路径');
+    const keys = available.map(record => `${current.id}:${record.action.id}`);
+    const key = this.learning.choose(keys, key => { const record = available[keys.indexOf(key)]; return record.failures / Math.max(1, record.attempts); });
+    return selected(available[keys.indexOf(key)].action, 'Double SARSA 双 Q 表与 Gumbel 采样');
+  }
+  private frontier(current: Observation): ExploreAction | undefined {
+    const queue: { id: string; first?: ExploreAction }[] = [{ id: current.id }], seen = new Set([current.id]);
+    const available = new Set(current.actions.map(action => action.id));
+    for (let index = 0; index < queue.length; index++) {
+      const item = queue[index], state = this.states.get(item.id);
+      if (!state) continue;
+      if (item.first && [...state.actions.values()].some(action => action.attempts === 0)) return item.first;
+      for (const record of state.actions.values()) {
+        if (!record.attempts || record.failures / record.attempts > .5 || !item.first && !available.has(record.action.id)) continue;
+        const targets = Object.entries(record.targets).filter(([target]) => target !== item.id && this.states.has(target)).sort((a, b) => b[1] - a[1]);
+        // Replan after every observed event; do not blindly replay a long path.
+        for (const [target] of targets) {
+          if (seen.has(target)) continue;
+          seen.add(target); queue.push({ id: target, first: item.first || record.action });
+        }
+      }
+    }
+  }
+  record(from: Observation, action: ExploreAction, to?: Observation, failed = false) {
+    const state = this.states.get(from.id), record = state?.actions.get(action.id);
+    if (!record) return;
+    record.attempts++; this.stepsSinceDiscovery++;
+    if (failed || !to) { record.failures++; record.reward -= 1; this.sameStateSteps++; this.learning.record(`${from.id}:${action.id}`, -1); return; }
+    // Fastbot3 reuse reward adapted from Android Activity to observed iOS state.
+    // Apply loop/diversity tuning and state-action expectation before adding
+    // this transition to the reuse counts.
+    const visited = new Set(this.states.keys());
+    const probability = probabilityOfNewTargets(record.targets, visited);
+    const prior = reusePrior(record.targets, from.id, probability < .0001 ? 1 : probability);
+    const destination = this.states.get(to.id);
+    if (!destination) { this.limited = true; this.learning.record(`${from.id}:${action.id}`, 0); return; }
+    const expectation = to.actions.reduce((sum, action) => {
+      const record = destination.actions.get(action.id)!;
+      return sum + (Object.keys(record.targets).length ? record.attempts ? .5 : 0 : 1) + probabilityOfNewTargets(record.targets, visited);
+    }, 0);
+    this.learning.record(`${from.id}:${action.id}`, prior / Math.sqrt(record.attempts + 1) + expectation / Math.sqrt(destination.visits + 1));
+    const key = hash([from.id, action.id, to.id]);
+    const edge = this.transitions.get(key);
+    record.targets[to.id] = (record.targets[to.id] || 0) + 1;
+    if (edge) edge.count++;
+    else if (this.transitions.size < this.maxEdges) { this.transitions.set(key, { from: from.id, action: action.id, to: to.id, count: 1 }); this.stepsSinceDiscovery = 0; }
+    else this.limited = true;
+    const isNewState = this.states.get(to.id)?.visits === 1;
+    record.reward += isNewState ? 3 : !edge && from.id !== to.id ? 1 : from.id === to.id ? -.25 : .1;
+    this.sameStateSteps = from.id === to.id ? this.sameStateSteps + 1 : 0;
+  }
+  needsRecovery() { return this.sameStateSteps >= 12 || this.stepsSinceDiscovery >= 40; }
+  boundary() { this.learning.boundary(this.totalVisits); }
+  importReuse(value: unknown) {
+    if (!value || typeof value !== 'object' || (value as any).version !== 1 || !Array.isArray((value as any).entries)) throw new Error('探索模型版本或格式无效');
+    const entries = (value as any).entries;
+    if (entries.length > 50000) throw new Error('探索模型过大');
+    const validated = new Map<string, Record<string, number>>();
+    for (const entry of entries) {
+      if (!Array.isArray(entry) || !/^[a-f\d]{24}:[a-f\d]{24}$/.test(entry[0]) || !entry[1] || typeof entry[1] !== 'object' || Array.isArray(entry[1])) throw new Error('探索模型条目无效');
+      const targets = Object.entries(entry[1]);
+      if (targets.length > 2000 || targets.some(([key, count]) => !/^[a-f\d]{24}$/.test(key) || !Number.isSafeInteger(count) || (count as number) < 1)) throw new Error('探索模型转移无效');
+      validated.set(entry[0], { ...entry[1] });
+    }
+    this.reuse = validated;
+  }
+  serializeReuse() {
+    const entries = new Map(this.reuse);
+    for (const state of this.states.values()) for (const record of state.actions.values()) if (Object.keys(record.targets).length) entries.set(`${state.id}:${record.action.id}`, record.targets);
+    return { version: 1, entries: [...entries].slice(-50000) };
+  }
+  recovered() { this.boundary(); this.sameStateSteps = 0; this.stepsSinceDiscovery = 0; }
+  stats() { return { stateCount: this.states.size, transitionCount: this.transitions.size, graphLimited: this.limited }; }
+  serialize() { return { seed: this.seed, algorithm: 'UTG frontier + Fastbot3-derived N-step Double SARSA', learning: this.learning.serialize(), ...this.stats(), states: [...this.states.values()].map(state => ({ id: state.id, title: state.title, visits: state.visits, actions: [...state.actions.values()] })), transitions: [...this.transitions.values()] }; }
+}

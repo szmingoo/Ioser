@@ -1,0 +1,23 @@
+name: ioser-security
+services:
+  mobsf:
+    # Official multi-platform image: Docker selects linux/arm64 or linux/amd64.
+    image: opensecurity/mobile-security-framework-mobsf:v4.6.4
+    container_name: ioser-mobsf
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:18001:8000"
+    environment:
+      MOBSF_API_KEY: ${IOSER_MOBSF_API_KEY:?Run scripts/setup-mobsf.sh first}
+      MOBSF_ASYNC_ANALYSIS: "0"
+      MOBSF_DOMAIN_MALWARE_SCAN: "0"
+    volumes:
+      - ioser-mobsf-data:/home/mobsf/.MobSF
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/', timeout=10).read(1)"]
+      interval: 10s
+      timeout: 15s
+      retries: 24
+      start_period: 30s
+volumes:
+  ioser-mobsf-data:

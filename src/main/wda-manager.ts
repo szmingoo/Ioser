@@ -1,0 +1,101 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn, type ChildProcess } from 'node:child_process';
+import net from 'node:net';
+import { setTimeout as delay } from 'node:timers/promises';
+import { requireMac, xcrun } from './native';
+import { bootSimulator, connectDevice, validateSimulatorId } from './ios';
+import { WdaClient } from './wda';
+
+export class WdaManager {
+  private children = new Map<string, ChildProcess>();
+  private starting = new Map<string, Promise<Awaited<ReturnType<typeof connectDevice>>>>();
+  private allocating: Promise<void> = Promise.resolve();
+  constructor(private dataPath: string, private projectPath: string) {}
+  start(id: string) {
+    validateSimulatorId(id); requireMac();
+    const pending = this.starting.get(id);
+    if (pending) return pending;
+    const promise = this.launch(id).finally(() => this.starting.delete(id));
+    this.starting.set(id, promise);
+    return promise;
+  }
+  private async reservePort(id: string) {
+    const previous = this.allocating; let release!: () => void;
+    this.allocating = new Promise<void>(resolve => { release = resolve; });
+    await previous;
+    try {
+      const portFile = path.join(this.dataPath, 'wda-ports.json');
+      const reserved: Record<string, number> = fs.existsSync(portFile) ? JSON.parse(fs.readFileSync(portFile, 'utf8')) : {};
+      const saved = fs.existsSync(path.join(this.dataPath, 'simulators.json')) ? JSON.parse(fs.readFileSync(path.join(this.dataPath, 'simulators.json'), 'utf8')) : [];
+      const used = new Set<number>([...saved.filter((item: any) => item.id !== id).map((item: any) => Number(new URL(item.wdaUrl).port)), ...Object.entries(reserved).filter(([key]) => key !== id).map(([, value]) => value)].flatMap(value => [value, value + 1]));
+      let port = reserved[id] || 8100;
+      const available = (port: number) => new Promise<boolean>(resolve => {
+        const server = net.createServer();
+        server.once('error', () => resolve(false));
+        server.listen(port, '127.0.0.1', () => server.close(() => resolve(true)));
+      });
+      while (used.has(port) || used.has(port + 1) || !await available(port) || !await available(port + 1)) {
+        port += 2; if (port > 65000) throw new Error('没有可用的 WDA 端口。');
+      }
+      reserved[id] = port;
+      fs.mkdirSync(this.dataPath, { recursive: true }); fs.writeFileSync(portFile, JSON.stringify(reserved));
+      return port;
+    } finally { release(); }
+  }
+  private async launch(id: string) {
+    if (this.children.has(id)) throw new Error('此 Simulator 的 WDA 已启动。若连接失败，请重启 Ioser 后再试。');
+    await bootSimulator(id);
+    const port = await this.reservePort(id), baseUrl = `http://127.0.0.1:${port}`;
+    const directory = path.join(this.dataPath, 'wda', id);
+    fs.mkdirSync(directory, { recursive: true });
+    let tail = '', exited = false;
+    const version = JSON.parse(fs.readFileSync(path.join(path.dirname(this.projectPath), 'package.json'), 'utf8')).version;
+    if (typeof version !== 'string' || !/^[\w.-]+$/.test(version)) throw new Error('WDA 版本格式无效。');
+    const sourceCopy = path.join(directory, `source-${version}-ioser2-${process.arch}`);
+    if (!fs.existsSync(path.join(sourceCopy, 'WebDriverAgent.xcodeproj'))) fs.cpSync(path.dirname(this.projectPath), sourceCopy, { recursive: true, filter: source => !['node_modules', 'build', 'lib'].includes(path.basename(source)) });
+    // The stock WDA vendor UUID is not a Simulator UDID. Return the runtime's
+    // actual identity so stale port bindings cannot target another Simulator.
+    const infoFile = path.join(sourceCopy, 'WebDriverAgentLib', 'Commands', 'FBCustomCommands.m');
+    const infoSource = fs.readFileSync(infoFile, 'utf8');
+    if (!infoSource.includes('@"simulatorUDID"')) {
+      const anchor = '@"isSimulator": @(YES),';
+      if (!infoSource.includes(anchor)) throw new Error('当前 WDA 源码不支持模拟器身份适配，请检查内置 WDA 版本。');
+      fs.writeFileSync(infoFile, infoSource.replace(anchor, anchor + '\n    @"simulatorUDID": NSProcessInfo.processInfo.environment[@"SIMULATOR_UDID"] ?: @"unknown",'));
+    }
+    const output = fs.createWriteStream(path.join(directory, 'xcodebuild.log'), { flags: 'a' });
+    const child = spawn('/usr/bin/xcodebuild', [
+      'test', '-project', path.join(sourceCopy, 'WebDriverAgent.xcodeproj'),
+      '-scheme', 'WebDriverAgentRunner', '-destination', `platform=iOS Simulator,id=${id}`,
+      '-derivedDataPath', path.join(directory, 'DerivedData'), 'CODE_SIGNING_ALLOWED=NO',
+      // Xcode 15 embeds the Simulator XCTest frameworks itself, just like Xcode 16.
+      'WDA_XCTEST_EXCLUDED_1500=$(WDA_XCTEST_EXCLUDED_1600)',
+    ], {
+      cwd: sourceCopy, detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, USE_PORT: String(port), USE_IP: '127.0.0.1', MJPEG_SERVER_PORT: String(port + 1) },
+    });
+    this.children.set(id, child);
+    output.once('error', error => { tail += `\n无法写入 WDA 日志：${error.message}`; exited = true; this.stopChild(child); });
+    const append = (chunk: Buffer) => { output.write(chunk); tail = (tail + chunk.toString()).slice(-5000); };
+    child.stdout?.on('data', append); child.stderr?.on('data', append);
+    child.once('error', error => { tail += error.message; exited = true; });
+    child.once('close', () => { exited = true; output.end(); if (this.children.get(id) === child) this.children.delete(id); });
+    try {
+      const deadline = Date.now() + 240000;
+      while (Date.now() < deadline) {
+        if (exited) throw new Error(`WDA 启动失败：${tail.slice(-2200)}`);
+        try {
+          await new WdaClient(baseUrl, undefined, 1000).request('/status');
+          await xcrun(['simctl', 'spawn', id, 'launchctl', 'setenv', 'IOSER_WDA_URL', baseUrl]);
+          return await connectDevice(this.dataPath, baseUrl, id);
+        } catch (error) { if (Date.now() >= deadline) throw error; }
+        await delay(1000);
+      }
+      throw new Error('WDA 启动超过 240 秒。请检查数据目录 wda 下的 xcodebuild.log、Xcode 及 iOS Runtime。');
+    } catch (error) { this.stopChild(child); throw error; }
+  }
+  private stopChild(child: ChildProcess) {
+    if (!child.pid || child.exitCode !== null) return;
+    try { process.kill(-child.pid, 'SIGTERM'); } catch { child.kill('SIGTERM'); }
+  }
+  stopAll() { for (const child of this.children.values()) this.stopChild(child); }
+}
