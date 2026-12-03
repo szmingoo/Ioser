@@ -1,4 +1,6 @@
 import React, { useEffect, useState } from 'react';
+import { PackagePicker } from './PackagePicker';
+import { useInstalledApplications } from './useInstalledApplications';
 import { Check, ChevronLeft, ChevronRight, Download, Eye, EyeOff, History, Image as ImageIcon, Loader2, Play, Settings2, Square, Trash2 } from 'lucide-react';
 import { selectedDeviceIds } from '../shared/devices';
 import type { Device, FigmaConnection, TestCase, VisualComparison, VisualImage } from '../shared/types';
@@ -125,12 +127,13 @@ function VisualAnalysis({ analysis, record, onOpenFrame }: { analysis: NonNullab
   </>;
 }
 
-export function VisualComparisonPage({ cases, devices, preferredDevices, busy, configure }: {
-  cases: TestCase[]; devices: Device[]; preferredDevices: string[]; busy: boolean; configure: () => void;
+export function VisualComparisonPage({ cases, devices, preferredDevices, preferredPackage, busy, configure }: {
+  cases: TestCase[]; devices: Device[]; preferredDevices: string[]; preferredPackage: string; busy: boolean; configure: () => void;
 }) {
   const [link, setLink] = useState('');
   const [chosenCase, setChosenCase] = useState(0);
   const [chosenDevice, setChosenDevice] = useState('');
+  const [chosenPackage, setChosenPackage] = useState<string>();
   const [records, setRecords] = useState<VisualComparison[]>([]);
   const [selectedId, setSelectedId] = useState('');
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -144,6 +147,9 @@ export function VisualComparisonPage({ cases, devices, preferredDevices, busy, c
   const online = devices.filter(device => device.state === 'device');
   const preferred = selectedDeviceIds(online, preferredDevices);
   const deviceId = online.some(device => device.id === chosenDevice) ? chosenDevice : preferred.length === 1 ? preferred[0] : online.length === 1 ? online[0].id : '';
+  const { applications, refresh: refreshApplications } = useInstalledApplications(deviceId);
+  const packageName = chosenPackage ?? preferredPackage;
+  const validPackage = applications?.items.some(item => item.packageName === packageName);
   const caseId = cases.some(item => item.id === chosenCase) ? chosenCase : cases.length === 1 ? cases[0].id : 0;
   const current = records.find(inProgress);
   const result = historyOpen ? records.find(record => record.id === selectedId) : records[0];
@@ -210,16 +216,22 @@ export function VisualComparisonPage({ cases, devices, preferredDevices, busy, c
             <option value="">{online.length ? '选择在线实例' : '没有已连接的 iOS Simulator'}</option>
             {online.map(device => <option key={device.id} value={device.id}>{device.label} · {device.id}</option>)}
           </select></label>
+          <PackagePicker key={deviceId} label="对比应用（Bundle ID）" value={packageName} apps={applications?.items || []}
+            loading={Boolean(deviceId && !applications)} disabled={!deviceId} onChange={setChosenPackage} required/>
         </div>
       </fieldset>
-      <footer><span>{!configured ? '请先保存 Figma 访问令牌' : current ? statusLabels[current.status] : busy ? '另一项测试正在运行' : ''}</span>
+      <footer><span role="status">{!configured ? '请先保存 Figma 访问令牌' : current ? statusLabels[current.status]
+        : busy ? '另一项测试正在运行' : applications?.error || (deviceId && applications && !validPackage ? '请选择当前模拟器中已安装的应用' : '')}</span>
+        <div className="button-group">
+        <button className="button" disabled={pending || !!current || !deviceId || !applications} onClick={refreshApplications}>刷新应用</button>
         {current ? <button className="button danger-fill" disabled={pending} onClick={() => void perform(async () => {
           await api.visualStop(current.id); setRecords(await api.visualComparisons());
         })}><Square size={14}/>停止对比</button> :
-          <button className="button primary" disabled={pending || busy || !configured || !deviceId || !link.trim() || !caseId} onClick={() => void perform(async () => {
-            const started = await api.visualStart(link.trim(), caseId, deviceId);
+          <button className="button primary" disabled={pending || busy || !configured || !deviceId || !validPackage || !link.trim() || !caseId} onClick={() => void perform(async () => {
+            const started = await api.visualStart(link.trim(), caseId, deviceId, packageName);
             setRecords(previous => [started, ...previous.filter(record => record.id !== started.id)]);
           })}>{pending ? <Loader2 className="spin" size={15}/> : <Play size={15}/>}开始对比</button>}
+        </div>
       </footer>
     </section>}
     {error && <p className="error-banner" role="alert">{error}</p>}
@@ -246,7 +258,7 @@ export function VisualComparisonPage({ cases, devices, preferredDevices, busy, c
       </>}
     </section>}
     {result && <section className="config-card visual-result" id="visual-detail" aria-label="对比详情">
-        <div className="visual-result-title"><div><h2>#{result.caseId} · {result.caseName}</h2><p>{result.deviceLabel} · {statusLabels[result.status]} · <button className="text-link" title={result.figmaUrl} onClick={() => openFrame(result.figmaUrl)}>{frameLabel(result.figmaUrl)}</button></p></div>
+        <div className="visual-result-title"><div><h2>#{result.caseId} · {result.caseName}</h2><p>{result.deviceLabel}{result.packageName && <> · <code>{result.packageName}</code></>} · {statusLabels[result.status]} · <button className="text-link" title={result.figmaUrl} onClick={() => openFrame(result.figmaUrl)}>{frameLabel(result.figmaUrl)}</button></p></div>
           <div className="button-group">
             {result.differencePercent !== undefined && <strong>缩放后差异 {result.differencePercent.toFixed(2)}%</strong>}
             {result.reportReady && <button className="button" disabled={pending} onClick={() => void perform(() => api.visualReport(result.id))}><Download size={15}/>下载报告</button>}

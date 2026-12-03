@@ -1,7 +1,8 @@
 import { randomInt } from 'node:crypto';
 import sharp from 'sharp';
 import { endpoint, parseGeneratedCases, redact } from './domain';
-import type { ModelConfig } from '../shared/types';
+import type { WorkspaceModel } from '../shared/model-config';
+import type { ModelConfig, ModelList } from '../shared/types';
 export class ModelHttpError extends Error { constructor(public status: number, public detail: string) { super(`模型服务返回 HTTP ${status}：${detail}`); } }
 
 export async function modelRequest(config: ModelConfig, path: string, body?: unknown, signal?: AbortSignal): Promise<any> {
@@ -26,6 +27,41 @@ export async function modelRequest(config: ModelConfig, path: string, body?: unk
   if (data.error) throw new Error(redact(typeof data.error === 'string' ? data.error : data.error.message || '模型服务返回错误。', [config.apiKey]));
   return data;
 }
+
+interface LmStudioModel {
+  type: string;
+  loaded_instances: Array<{ id?: unknown } | null>;
+}
+
+function isLmStudioModel(value: unknown): value is LmStudioModel {
+  const model = value as Partial<LmStudioModel> | null;
+  return typeof model?.type === 'string' && Array.isArray(model.loaded_instances);
+}
+
+function uniqueModelIds(ids: unknown[]) {
+  return [...new Set(ids.filter((id): id is string => typeof id === 'string' && !!id.trim()))].sort();
+}
+
+export async function listModels(config: WorkspaceModel): Promise<ModelList> {
+  if (config.provider === 'local') {
+    const base = new URL(config.baseUrl);
+    base.pathname = base.pathname.replace(/\/v1\/?$/, '');
+    const catalog = await modelRequest({ ...config, baseUrl: base.href }, '/api/v1/models', undefined, AbortSignal.timeout(2500)).catch(() => undefined);
+    const models: unknown = catalog?.models;
+    if (Array.isArray(models) && models.every(isLmStudioModel)) {
+      const ids = models.filter(model => model.type === 'llm')
+        .flatMap(model => model.loaded_instances.map(instance => instance?.id));
+      return { ids: uniqueModelIds(ids), source: 'lm-studio' };
+    }
+  }
+
+  const response = await modelRequest(config, '/models');
+  const models = response.data || response.models || [];
+  if (!Array.isArray(models)) throw new Error('服务返回的模型列表格式不受支持。');
+  const ids = models.map(item => typeof item === 'string' ? item : item?.id || item?.name);
+  return { ids: uniqueModelIds(ids), source: 'compatible' };
+}
+
 export async function testModelConnection(config: ModelConfig) {
   if (!config.model) throw new Error('请填写模型名称。');
   async function ask(content: unknown) {

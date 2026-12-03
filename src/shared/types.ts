@@ -1,3 +1,4 @@
+import type { RegressionApi } from './regression';
 export interface TestCase { id: number; name: string; steps: string; expected: string }
 import type { WorkspaceModel } from './model-config';
 
@@ -39,6 +40,7 @@ export interface VisualAnalysisResult {
 }
 export interface VisualComparison {
   id: string; figmaUrl: string; caseId: number; caseName: string; deviceId: string; deviceLabel: string;
+  packageName?: string;
   startedAt: string; finishedAt?: string; status: 'design' | 'running' | 'comparing' | 'completed' | 'failed' | 'stopped';
   runId?: string; caseStatus?: CaseResult['status']; caseError?: string;
   differencePercent?: number; designSize?: string; screenshotSize?: string; error?: string;
@@ -50,7 +52,7 @@ export interface AuthHeader { key: string; value: string }
 export interface ZapScanInput { deviceId: string; packageName: string; targetUrl: string; headers: AuthHeader[] }
 export interface SecurityRuntimeInput { deviceId: string; packageName: string; options: StabilityOptions }
 export type SecurityRuntimeResult = Pick<StabilitySummary, 'id' | 'status' | 'steps' | 'stateCount' | 'crashCount' | 'anrCount' | 'ruleFailures' | 'ruleErrors' | 'finishReason' | 'figmaCoverage' | 'reportReady' | 'error'>;
-export type LocalService = 'postgres' | 'mobsf' | 'zap';
+export type LocalService = 'postgres' | 'mobsf' | 'zap' | 'minio';
 export interface SecurityApp { id: string; name: string; size: number; bundleId: string; architectures: string[] }
 export type SecuritySeverity = 'high' | 'warning' | 'low' | 'info' | 'secure' | 'unknown';
 export interface SecurityFinding { id: string; category: string; severity: SecuritySeverity; title: string; description: string; evidence: string[]; references: string[] }
@@ -99,14 +101,16 @@ export interface DatabaseConfig { host: string; port: number; database: string; 
 export interface DatabaseState { config: DatabaseConfig; connected: boolean; initialized: boolean; error?: string }
 export interface SqlResult { command: string; rowCount: number; columns: string[]; rows: Record<string, unknown>[]; truncated: boolean }
 export interface AppState { project: Project; settings: Settings; runs: Run[]; prompt: string; promptPath: string; dataPath: string; database: DatabaseState; credentialWarnings?: string[]; modelMigration?: string; serviceConnections?: ServiceConnectionsStatus }
-export interface Api {
+export interface ModelList { ids: string[]; source: 'lm-studio' | 'compatible' }
+
+export interface Api extends RegressionApi {
   state(): Promise<AppState>;
   figmaConnection(includeToken?: boolean): Promise<FigmaConnection>;
   figmaSaveToken(token: string, verificationLink?: string): Promise<FigmaConnection>;
   figmaTest(token: string, link: string): Promise<void>;
   openFigma(url: string): Promise<void>;
   visualComparisons(): Promise<VisualComparison[]>;
-  visualStart(link: string, caseId: number, deviceId: string): Promise<VisualComparison>;
+  visualStart(link: string, caseId: number, deviceId: string, packageName: string): Promise<VisualComparison>;
   visualStop(id: string): Promise<void>;
   visualImage(id: string, image: VisualImage): Promise<string | null>;
   visualReport(id: string): Promise<void>;
@@ -118,7 +122,7 @@ export interface Api {
   exportCases(cases: TestCase[], format: 'json' | 'md'): Promise<string | null>;
   saveSettings(settings: Settings): Promise<Settings>;
   testModel(config: WorkspaceModel): Promise<string>;
-  listModels(config: WorkspaceModel): Promise<string[]>;
+  listModels(config: WorkspaceModel): Promise<ModelList>;
   savePrompt(prompt: string): Promise<string>;
   openPrompt(): Promise<void>;
   devices(): Promise<Device[]>;

@@ -1,0 +1,17 @@
+services:
+  minio:
+    image: cgr.dev/chainguard/minio@sha256:aea6c163749e1caca37f907976dcf337177ddf5f558808f2aa591618fd3a6eef
+    container_name: ioser-minio
+    command: ["server", "/data"]
+    environment:
+      MINIO_ROOT_USER: ioser
+      MINIO_ROOT_PASSWORD: "${IOSER_MINIO_SECRET:?missing MinIO secret}"
+    ports:
+      - "127.0.0.1:19093:9000"
+    volumes:
+      - data:/data
+    restart: unless-stopped
+
+volumes:
+  data:
+    name: ioser-minio-data

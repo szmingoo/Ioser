@@ -1,10 +1,10 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, X } from 'lucide-react';
 import type { InstalledApplication } from '../shared/types';
 
-export function PackagePicker({ label, apps, loading, value, onChange, disabled, hint }: {
+export function PackagePicker({ label, apps, loading, value, onChange, disabled, hint, clearable, required }: {
   label: string; apps: InstalledApplication[]; loading: boolean; value: string; onChange: (name: string) => void;
-  disabled?: boolean; hint?: string;
+  disabled?: boolean; hint?: string; clearable?: boolean; required?: boolean;
 }) {
   const id = useId();
   const listId = id + '-list';
@@ -13,6 +13,7 @@ export function PackagePicker({ label, apps, loading, value, onChange, disabled,
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState('');
   const [index, setIndex] = useState(-1);
+  const canClear = clearable && Boolean(value);
   const matches = apps.filter(app => app.packageName.toLowerCase().includes(filter.toLowerCase()));
   function showAll() { setFilter(''); setIndex(-1); setOpen(true); }
   function choose(name: string) { onChange(name); setOpen(false); setIndex(-1); }
@@ -22,9 +23,9 @@ export function PackagePicker({ label, apps, loading, value, onChange, disabled,
     if (open && index >= 0) list.current?.children[index]?.scrollIntoView({ block: 'nearest' });
   }, [open, index]);
   return <div className="field package-picker" onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}>
-    <label htmlFor={id}>应用（Bundle ID）</label>
-    <div className="package-picker-input">
-      <input id={id} aria-label={label} ref={input} role="combobox" aria-autocomplete="list" autoComplete="off" disabled={disabled}
+    <label htmlFor={id}>应用（Bundle ID）{required && <span className="required-mark" aria-hidden="true"> *</span>}</label>
+    <div className={`package-picker-input${canClear ? ' has-clear' : ''}`}>
+      <input id={id} aria-label={label} ref={input} role="combobox" aria-autocomplete="list" autoComplete="off" disabled={disabled} aria-required={required}
         aria-expanded={open && !disabled} aria-controls={listId} aria-activedescendant={open && matches[index] ? listId + '-' + index : undefined}
         placeholder={loading ? '正在读取应用…' : '搜索或选择已安装应用'} value={value} onClick={showAll}
         onChange={event => { onChange(event.target.value); setFilter(event.target.value); setIndex(-1); setOpen(true); }}
@@ -40,6 +41,9 @@ export function PackagePicker({ label, apps, loading, value, onChange, disabled,
             event.preventDefault(); setIndex(event.key === 'Home' ? 0 : matches.length - 1);
           }
         }}/>
+      {canClear && <button type="button" className="icon-button package-picker-clear" aria-label="清空 Bundle ID" title="清空 Bundle ID" disabled={disabled} onMouseDown={event => event.preventDefault()} onClick={() => {
+        input.current?.focus(); choose(''); setFilter('');
+      }}><X size={14}/></button>}
       <button type="button" className="icon-button" aria-label="显示全部应用" aria-expanded={open && !disabled} disabled={disabled} onMouseDown={event => event.preventDefault()} onClick={() => {
         input.current?.focus(); if (open && !filter) setOpen(false); else showAll();
       }}><ChevronDown size={16}/></button>

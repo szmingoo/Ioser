@@ -83,13 +83,14 @@ export class VisualComparisons {
     atomicWrite(file, JSON.stringify(record));
   }
 
-  start(link: string, testCase: TestCase, device: Device, token: string, execute: () => CaseExecution) {
+  start(link: string, testCase: TestCase, device: Device, token: string, execute: () => CaseExecution, packageName?: string) {
     if (this.active) throw new Error('已有 UI 对比正在运行。');
     if (!token) throw new Error('请先配置 Figma 访问令牌。');
     const frame = figmaFrame(link);
     const record: Record = {
       id: randomUUID(), figmaUrl: frame.link, caseId: testCase.id, caseName: testCase.name,
-      deviceId: device.id, deviceLabel: device.label, status: 'design', startedAt: new Date().toISOString()
+      deviceId: device.id, deviceLabel: device.label, ...(packageName && { packageName }),
+      status: 'design', startedAt: new Date().toISOString()
     };
     fs.mkdirSync(path.join(this.directory, record.id));
     this.save(record);

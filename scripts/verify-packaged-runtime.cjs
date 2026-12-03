@@ -10,7 +10,7 @@ async function checkRuntime() {
   const resources = process.argv[2];
   const entry = join(appRoot, 'dist', 'main.cjs');
   if (!existsSync(entry)) throw new Error(`找不到应用入口：${entry}`);
-  for (const relativePath of ['database/init.sql', 'reports/kea2-report.njk', 'webdriveragent/WebDriverAgent.xcodeproj/project.pbxproj', 'security-service/index.html', 'security-service/zap-setup.html']) {
+  for (const relativePath of ['database/init.sql', 'reports/kea2-report.njk', 'webdriveragent/WebDriverAgent.xcodeproj/project.pbxproj', 'security-service/index.html', 'security-service/zap-setup.html', 'security-service/docker-compose.minio.yml']) {
     const resource = statSync(join(resources, relativePath), { throwIfNoEntry: false });
     if (!resource?.isFile() || !resource.size) throw new Error(`安装包缺少资源或文件为空：${relativePath}`);
   }
@@ -30,7 +30,7 @@ async function checkRuntime() {
     bundled(fromSharp, `@img/sharp-${process.platform}-${process.arch}/sharp.node`);
   }
   if (process.platform === 'darwin') bundled(fromSharp, `@img/sharp-libvips-darwin-${process.arch}/binary`);
-  for (const name of ['@midscene/ios', '@midscene/shared', 'fast-xml-parser', 'mammoth', 'nunjucks', 'pdfjs-dist', 'pg']) {
+  for (const name of ['@midscene/ios', '@midscene/shared', 'fast-xml-parser', 'mammoth', 'minio', 'nunjucks', 'pdfjs-dist', 'pg', 'yaml']) {
     bundled(fromApp, name);
   }
   const sharp = fromApp('sharp');

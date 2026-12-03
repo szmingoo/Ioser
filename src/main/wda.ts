@@ -14,8 +14,9 @@ export function validateWdaAddress(address: string): string {
 export class WdaClient {
   sessionId?: string;
   constructor(public baseUrl: string, private signal?: AbortSignal, private timeout = 15000) {}
-  async request<T = any>(route: string, method = 'GET', body?: unknown): Promise<T> {
-    const signal = this.signal ? AbortSignal.any([this.signal, AbortSignal.timeout(this.timeout)]) : AbortSignal.timeout(this.timeout);
+  async request<T = any>(route: string, method = 'GET', body?: unknown, timeout = this.timeout): Promise<T> {
+    const deadline = AbortSignal.timeout(timeout);
+    const signal = this.signal ? AbortSignal.any([this.signal, deadline]) : deadline;
     const response = await fetch(this.baseUrl.replace(/\/$/, '') + route, { method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body), signal });
     const result = await response.json() as any;
     if (!response.ok || result.value?.error || result.status && result.status !== 0) throw new Error(`WDA：${result.value?.message || result.value?.error || response.statusText}`);
@@ -27,9 +28,9 @@ export class WdaClient {
     this.sessionId = value.sessionId;
     return this;
   }
-  session<T = any>(route: string, method = 'GET', body?: unknown) {
+  session<T = any>(route: string, method = 'GET', body?: unknown, timeout?: number) {
     if (!this.sessionId) throw new Error('WDA 会话尚未建立。');
-    return this.request<T>(`/session/${encodeURIComponent(this.sessionId)}${route}`, method, body);
+    return this.request<T>(`/session/${encodeURIComponent(this.sessionId)}${route}`, method, body, timeout);
   }
   async destroy() {
     if (!this.sessionId) return;

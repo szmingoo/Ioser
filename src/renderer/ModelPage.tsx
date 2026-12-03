@@ -41,7 +41,7 @@ export function ModelPage({ initial, migration, onSave, notice }: {
   const canTest = Boolean(model.baseUrl.trim() && model.model.trim());
 
   return <>
-    <div className="page-heading"><div><h1>模型配置</h1><p>用例生成、界面执行和 UI 对比共用这一套模型配置。</p></div>
+    <div className="page-heading"><div><h1>模型配置</h1></div>
       <button className="button primary" disabled={!!busy || !canTest} onClick={() => void task('save', async () => {
         const saved = await onSave({ ...initial, model });
         setModel(saved.model); setRevealed(false); notice('模型配置已保存');
@@ -74,10 +74,14 @@ export function ModelPage({ initial, migration, onSave, notice }: {
             onChange={event => update({ model: event.target.value })}/>
             <datalist id="available-models">{models.map(id => <option value={id} key={id}/>)}</datalist>
             <button className="button" disabled={!model.baseUrl.trim()} onClick={() => void task('list', async () => {
-              const list = await api.listModels(model);
-              setModels(list);
-              if (list.length === 1) update({ model: list[0] });
-              setReply(list.length ? `已读取 ${list.length} 个模型，可在模型名称中选择。` : '此服务未返回模型列表，请手工填写模型 ID。');
+              const { ids, source } = await api.listModels(model);
+              setModels(ids);
+              if (ids.length === 1) update({ model: ids[0] });
+              if (source === 'lm-studio') {
+                setReply(ids.length ? `LM Studio 当前有 ${ids.length} 个已加载的聊天模型。` : 'LM Studio 当前没有已加载的聊天模型。');
+              } else {
+                setReply(ids.length ? `服务返回了 ${ids.length} 个模型 ID，可在模型名称中选择。` : '此服务未返回模型列表，请手工填写模型 ID。');
+              }
             })}>{busy === 'list' ? <Loader2 size={15} className="spin"/> : <RefreshCw size={15}/>}读取列表</button></div>
         </label>
       </fieldset>

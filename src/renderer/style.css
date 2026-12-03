@@ -75,7 +75,7 @@
 .unified-model{max-width:760px}
 .unified-model fieldset{border:0;padding:0;margin:0;min-width:0}
 .visual-form fieldset{border:0;padding:0;margin:0;min-width:0}
-.visual-fields{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+.visual-fields{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.25fr);gap:20px}
 .visual-fields .field{margin-bottom:0;min-width:0}
 .visual-form footer>span{font-size:12px;color:#675777}
 .visual-result-title{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:16px}
@@ -176,3 +176,6 @@
 .visual-table small{color:#9b8aab;font-size:11px}
 .visual-pixels p{font-size:12px;color:#584b68}
 .visual-pixels strong{color:#563c86}
+
+.package-picker-input.has-clear input{padding-right:60px}
+.package-picker-input .package-picker-clear{right:30px}

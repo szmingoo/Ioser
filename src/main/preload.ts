@@ -1,13 +1,37 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { Api } from '../shared/types';
 const api: Api = {
+  minioState: () => ipcRenderer.invoke('minio:state'),
+  minioSave: config => ipcRenderer.invoke('minio:save', config),
+  minioTest: config => ipcRenderer.invoke('minio:test', config),
+  minioDeploy: () => ipcRenderer.invoke('minio:deploy'),
+  regressionState: () => ipcRenderer.invoke('regression:state'),
+  regressionRecord: (id, packageName) => ipcRenderer.invoke('regression:record', id, packageName),
+  regressionFrame: id => ipcRenderer.invoke('regression:frame', id),
+  regressionInput: (id, input) => ipcRenderer.invoke('regression:input', id, input),
+  regressionFinishRecording: (id, name) => ipcRenderer.invoke('regression:finish-recording', id, name),
+  regressionCancelRecording: id => ipcRenderer.invoke('regression:cancel-recording', id),
+  regressionRetryUpload: id => ipcRenderer.invoke('regression:retry', id),
+  regressionDelete: id => ipcRenderer.invoke('regression:delete', id),
+  regressionRename: (id, name) => ipcRenderer.invoke('regression:rename', id, name),
+  regressionYaml: id => ipcRenderer.invoke('regression:yaml', id),
+  regressionSave: (id, yaml, revision) => ipcRenderer.invoke('regression:save', id, yaml, revision),
+  regressionRun: (id, device, packageName) => ipcRenderer.invoke('regression:run', id, device, packageName),
+  regressionReplayFrame: (id, runId) => ipcRenderer.invoke('regression:replay-frame', id, runId),
+  regressionStop: runId => ipcRenderer.invoke('regression:stop', runId),
+  regressionReport: (id, runId) => ipcRenderer.invoke('regression:report', id, runId),
+  onRegression: callback => {
+    const listener = (_event: unknown, state: Parameters<typeof callback>[0]) => callback(state);
+    ipcRenderer.on('regression:update', listener);
+    return () => ipcRenderer.removeListener('regression:update', listener);
+  },
   state: () => ipcRenderer.invoke('state'),
   figmaConnection: includeToken => ipcRenderer.invoke('figma:connection', includeToken),
   figmaSaveToken: (token, verificationLink) => ipcRenderer.invoke('figma:save', token, verificationLink),
   figmaTest: (token, link) => ipcRenderer.invoke('figma:test', token, link),
   openFigma: url => ipcRenderer.invoke('open:figma', url),
   visualComparisons: () => ipcRenderer.invoke('visual:list'),
-  visualStart: (link, caseId, deviceId) => ipcRenderer.invoke('visual:start', link, caseId, deviceId),
+  visualStart: (link, caseId, deviceId, packageName) => ipcRenderer.invoke('visual:start', link, caseId, deviceId, packageName),
   visualStop: id => ipcRenderer.invoke('visual:stop', id),
   visualImage: (id, name) => ipcRenderer.invoke('visual:image', id, name),
   visualReport: id => ipcRenderer.invoke('visual:report', id),

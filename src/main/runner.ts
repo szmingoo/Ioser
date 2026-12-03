@@ -34,12 +34,12 @@ export class Runner {
     if (this.active.logs.length > 600) this.active.logs.splice(0, this.active.logs.length - 600);
     this.update();
   }
-  start(cases: TestCase[], deviceIds: string[], kind: 'single' | 'batch', onView?: (view: UiSnapshot) => void): Run {
+  start(cases: TestCase[], deviceIds: string[], kind: 'single' | 'batch', onView?: (view: UiSnapshot) => void, packageName = this.store.settings.packageName): Run {
     if (this.active) throw new Error('已有测试正在执行，请先停止或等待完成。');
     const run: Run = { id: randomUUID(), kind, startedAt: new Date().toISOString(), deviceIds, status: 'running', results: deviceIds.flatMap(deviceId => cases.map(c => ({ ...c, deviceId, status: 'pending' as const }))), logs: [] };
     this.active = run; this.cancelled = false;
     this.store.runs.unshift(run); this.update(true);
-    this.completion = this.execute(cases, structuredClone(this.store.settings), onView).catch(error => {
+    this.completion = this.execute(cases, { ...structuredClone(this.store.settings), packageName }, onView).catch(error => {
       run.error = String(error.message); run.status = 'failed';
       for (const result of run.results) if (['pending', 'running'].includes(result.status)) result.status = 'skipped';
       run.finishedAt = new Date().toISOString();

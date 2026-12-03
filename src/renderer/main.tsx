@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Compass, Database, Download, Image as ImageIcon, PenTool } from 'lucide-react';
 import { DatabasePage } from './DatabasePages';
 import { InstallationPage } from './InstallationPage';
+import { RegressionPage } from './RegressionPage';
+import { MinioConfigPage } from './MinioConfigPage';
 import { ModelPage } from './ModelPage';
 import { FigmaConfigPage, VisualComparisonPage } from './VisualComparisonPage';
 import { SimulatorPage as DevicePage } from './SimulatorPage';
@@ -10,7 +12,7 @@ import { SecurityConfigPage } from './SecurityConfigPage';
 import { SecurityPage } from './SecurityPage';
 import { StabilityPage } from './StabilityPage';
 import { createRoot } from 'react-dom/client';
-import { Activity, ArrowRight, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Code2, FileCode2, FileText, FolderOpen, Layers3, Loader2, MonitorSmartphone, Pencil, Play, Plus, PlugZap, RefreshCw, Search, Settings2, ShieldAlert, ShieldCheck, Sparkles, Square, Trash2, Upload, WandSparkles, X, XCircle } from 'lucide-react';
+import { Activity, ArrowRight, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Code2, FileCode2, FileText, FolderOpen, Layers3, Loader2, MonitorSmartphone, CircleDot, Pencil, Play, Plus, PlugZap, RefreshCw, Search, Settings2, ShieldAlert, ShieldCheck, Sparkles, Square, Trash2, Upload, WandSparkles, X, XCircle } from 'lucide-react';
 import type { LocalService, AppState, Project, Settings, Device, Run, TestCase, StabilitySummary, SecurityScan } from '../shared/types';
 import { findDevice, selectedDeviceIds } from '../shared/devices';
 import { currentActivity, RunProgressBanner, RunProgressSummary } from './RunProgress';
@@ -35,7 +37,7 @@ function App() {
   const [state, setState] = useState<AppState>();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => { try { return localStorage.getItem('ioser.sidebarCollapsed') === 'true'; } catch { return false; } });
   const [settingsExpanded, setSettingsExpanded] = useState(true);
-  const [page, setPage] = useState<'cases' | 'installation' | 'security' | 'stability' | 'exploration' | 'visual' | 'figma' | 'performance' | 'models' | 'devices' | 'database' | 'security-config' | 'zap-config'>('cases');
+  const [page, setPage] = useState<'cases' | 'regression' | 'minio-config' | 'installation' | 'security' | 'stability' | 'exploration' | 'visual' | 'figma' | 'performance' | 'models' | 'devices' | 'database' | 'security-config' | 'zap-config'>('cases');
   const [deploying, setDeploying] = useState<Partial<Record<LocalService, boolean>>>({});
   const [deploymentRevisions, setDeploymentRevisions] = useState<Partial<Record<LocalService, number>>>({});
   const [securityRun, setSecurityRun] = useState<SecurityScan>();
@@ -68,7 +70,7 @@ function App() {
   const stateRef = useRef(state);
   stateRef.current = state;
   const notice = (text: string, error = false) => setToast({ text, error });
-  async function deploy(service: LocalService) {
+  async function deploy(service: Exclude<LocalService, 'minio'>) {
     setDeploying(previous => ({ ...previous, [service]: true }));
     try {
       if (service === 'postgres') {
@@ -122,7 +124,7 @@ function App() {
   }, []);
   useEffect(() => { if (!toast) return; const timer = setTimeout(() => setToast(undefined), toast.error ? 10000 : 4500); return () => clearTimeout(timer); }, [toast]);
   useEffect(() => { setPagination(1); }, [search]);
-  useEffect(() => { if (['models', 'devices', 'database', 'security-config', 'zap-config', 'figma'].includes(page)) setSettingsExpanded(true); }, [page]);
+  useEffect(() => { if (['models', 'devices', 'database', 'minio-config', 'security-config', 'zap-config', 'figma'].includes(page)) setSettingsExpanded(true); }, [page]);
   if (!state) return <div className="loading"><Loader2 className="spin"/><p>正在打开测试工作台…</p>{toast && <p className="error-text">{toast.text}</p>}</div>;
   const { project, settings, runs } = state;
   const latestRun = activeRun || runs[0];
@@ -183,11 +185,12 @@ function App() {
         <button aria-label="安装升级" title={sidebarCollapsed ? '安装升级' : undefined} aria-current={page === 'installation' ? 'page' : undefined} className={`nav-item ${page === 'installation' ? 'active' : ''}`} onClick={() => setPage('installation')}><Download size={19}/><span>安装升级</span></button>
         <button aria-label="安全扫描" title={sidebarCollapsed ? `安全扫描${securityRun ? ' · 扫描中' : ''}` : undefined} aria-current={page === 'security' ? 'page' : undefined} className={`nav-item ${page === 'security' ? 'active' : ''}`} onClick={() => setPage('security')}><ShieldAlert size={19}/><span>安全扫描</span>{securityRun && <span className="status-dot pulse"/>}</button>
         <button aria-label="UI 对比" title={sidebarCollapsed ? 'UI 对比' : undefined} aria-current={page === 'visual' ? 'page' : undefined} className={'nav-item ' + (page === 'visual' ? 'active' : '')} onClick={() => setPage('visual')}><ImageIcon size={19}/><span>UI 对比</span></button>
+        <button aria-label="录制回放" title={sidebarCollapsed ? '录制回放' : undefined} aria-current={page === 'regression' ? 'page' : undefined} className={'nav-item ' + (page === 'regression' ? 'active' : '')} onClick={() => setPage('regression')}><CircleDot size={19}/><span>录制回放</span></button>
         <button aria-label="稳定性测试" title={sidebarCollapsed ? `稳定性测试${stabilityRun && liveTestPage === 'stability' ? ' · 测试中' : ''}` : undefined} aria-current={page === 'stability' ? 'page' : undefined} className={`nav-item ${page === 'stability' ? 'active' : ''}`} onClick={() => setPage('stability')}><ShieldCheck size={19}/><span>稳定性测试</span>{stabilityRun && liveTestPage === 'stability' && <span className="status-dot pulse"/>}</button>
         <button aria-label="探索性测试" title={sidebarCollapsed ? '探索性测试' : undefined} aria-current={page === 'exploration' ? 'page' : undefined} className={'nav-item ' + (page === 'exploration' ? 'active' : '')} onClick={() => setPage('exploration')}><Compass size={19}/><span>探索性测试</span>{stabilityRun && liveTestPage === 'exploration' && <span className="status-dot pulse"/>}</button>
         <button aria-label="性能监控" title={sidebarCollapsed ? '性能监控' : undefined} aria-current={page === 'performance' ? 'page' : undefined} className={`nav-item ${page === 'performance' ? 'active' : ''}`} onClick={() => setPage('performance')}><Activity size={19}/><span>性能监控</span></button>
         <button aria-label="项目设置" title={sidebarCollapsed ? `项目设置 · ${settingsExpanded ? '收起' : '展开'}` : undefined} className="nav-item settings-parent" aria-expanded={settingsExpanded} aria-controls="settings-navigation" onClick={() => setSettingsExpanded(previous => !previous)}><Settings2 size={19}/><span>项目设置</span><ChevronDown size={15} className={settingsExpanded ? 'settings-arrow' : 'settings-arrow collapsed'}/></button>
-        {settingsExpanded && <div id="settings-navigation" className="settings-subnav">{([{ id: 'models', label: '模型配置', icon: Sparkles }, { id: 'devices', label: '模拟器配置', icon: MonitorSmartphone }, { id: 'database', label: '数据库配置', icon: Database }, { id: 'security-config', label: 'MobSF 连接配置', icon: PlugZap }, { id: 'zap-config', label: 'ZAP 连接配置', icon: PlugZap }, { id: 'figma', label: 'Figma 连接配置', icon: PenTool }] as const).map(item => <button key={item.id} aria-label={item.label} title={sidebarCollapsed ? item.label : undefined} aria-current={page === item.id ? 'page' : undefined} className={`nav-item subnav-item ${page === item.id ? 'active' : ''}`} onClick={() => setPage(item.id)}><item.icon size={16}/><span>{item.label}</span></button>)}</div>}
+        {settingsExpanded && <div id="settings-navigation" className="settings-subnav">{([{ id: 'models', label: '模型配置', icon: Sparkles }, { id: 'devices', label: '模拟器配置', icon: MonitorSmartphone }, { id: 'database', label: '数据库配置', icon: Database }, { id: 'minio-config', label: 'MinIO 连接配置', icon: Database }, { id: 'security-config', label: 'MobSF 连接配置', icon: PlugZap }, { id: 'zap-config', label: 'ZAP 连接配置', icon: PlugZap }, { id: 'figma', label: 'Figma 连接配置', icon: PenTool }] as const).map(item => <button key={item.id} aria-label={item.label} title={sidebarCollapsed ? item.label : undefined} aria-current={page === item.id ? 'page' : undefined} className={`nav-item subnav-item ${page === item.id ? 'active' : ''}`} onClick={() => setPage(item.id)}><item.icon size={16}/><span>{item.label}</span></button>)}</div>}
       </nav>
       <div className="sidebar-spacer" title={`点击空白处${sidebarCollapsed ? '展开' : '收起'}左侧栏`}/>
       <div className="engine-card" title={sidebarCollapsed ? 'Midscene 驱动 · iOS UI 自动化' : undefined}><span className="engine-icon"><PlugZap size={18}/></span><div><strong>Midscene 驱动</strong><small>iOS UI 自动化</small></div><span className="green-dot"/></div>
@@ -195,7 +198,7 @@ function App() {
       <div className="sidebar-foot"><span>Ioser</span><span>v{IOSER_VERSION}</span></div>
     </aside>
     <div className="workspace">
-      <header className="topbar"><div className="topbar-left"><div className="breadcrumb">工作空间 <ChevronRight size={14}/> {['models', 'devices', 'database', 'security-config', 'zap-config', 'figma'].includes(page) && <>项目设置 <ChevronRight size={14}/></>}<span>{{ cases: '测试用例', installation: '安装升级', security: '安全扫描', stability: '稳定性测试', exploration: '探索性测试', visual: 'UI 对比', figma: 'Figma 连接配置', performance: '性能监控', models: '模型配置', devices: '模拟器配置', database: '数据库配置', 'security-config': 'MobSF 连接配置', 'zap-config': 'ZAP 连接配置' }[page]}</span></div></div><div className="top-status"><span className={`status-dot ${running || stabilityRun ? 'pulse' : ''}`}/>{running ? '测试执行中' : stabilityRun ? liveTestName + '中' : state.database.config.enabled ? '数据库工作空间' : '本地工作空间'}<span className="top-divider"/><ShieldCheck size={15}/><span>{state.database.config.enabled ? '数据集中保存' : '数据本地保存'}</span></div></header>
+      <header className="topbar"><div className="topbar-left"><div className="breadcrumb">工作空间 <ChevronRight size={14}/> {['models', 'devices', 'database', 'minio-config', 'security-config', 'zap-config', 'figma'].includes(page) && <>项目设置 <ChevronRight size={14}/></>}<span>{{ cases: '测试用例', regression: '录制回放', 'minio-config': 'MinIO 连接配置', installation: '安装升级', security: '安全扫描', stability: '稳定性测试', exploration: '探索性测试', visual: 'UI 对比', figma: 'Figma 连接配置', performance: '性能监控', models: '模型配置', devices: '模拟器配置', database: '数据库配置', 'security-config': 'MobSF 连接配置', 'zap-config': 'ZAP 连接配置' }[page]}</span></div></div><div className="top-status"><span className={`status-dot ${running || stabilityRun ? 'pulse' : ''}`}/>{running ? '测试执行中' : stabilityRun ? liveTestName + '中' : state.database.config.enabled ? '数据库工作空间' : '本地工作空间'}<span className="top-divider"/><ShieldCheck size={15}/><span>{state.database.config.enabled ? '数据集中保存' : '数据本地保存'}</span></div></header>
       {running && <RunProgressBanner run={latestRun} onOpen={() => setRunOpen(true)}/>}
       {stabilityRun && <div className="run-banner stability-banner"><div className="run-banner-heading"><ShieldCheck size={16}/><strong>{liveTestName}{stabilityRun.status === 'starting' ? '准备中' : stabilityRun.status === 'stopping' ? '停止并保存中' : '执行中'}</strong><span>{stabilityRun.packageName} · {stabilityRun.deviceId}</span><b>{stabilityRun.steps} 个探索事件</b><button className="button" onClick={() => setPage(liveTestPage)}>查看测试进度<ArrowRight size={13}/></button></div></div>}
       {securityRun && <div className="run-banner security-banner"><div className="run-banner-heading"><ShieldAlert size={16}/><strong>iOS 安全扫描进行中</strong><span>{securityRun.fileName}</span><button className="button" onClick={() => setPage('security')}>查看扫描进度<ArrowRight size={13}/></button></div></div>}
@@ -230,7 +233,9 @@ function App() {
       {page === 'zap-config' && <SecurityConfigPage key="zap" running={false} deploying={!!deploying.zap} deploymentRevision={deploymentRevisions.zap ?? 0} onDeploy={() => void deploy('zap')} notice={notice} engine="zap"/>}
       {page === 'performance' && <PerformancePage devices={devices} devicesBusy={deviceBusy} refreshDevices={refreshDevices} preferredPackage={settings.packageName} notice={notice}/>}
       {(page === 'stability' || page === 'exploration') && <StabilityPage key={page} exploratory={page === 'exploration'} otherRunning={Boolean(running || securityRun?.runtime || stabilityRun && liveTestPage !== page)} devices={devices} devicesBusy={deviceBusy} refreshDevices={refreshDevices} preferredPackage={settings.packageName} notice={notice}/>}
-      {page === 'visual' && <VisualComparisonPage cases={project.cases} devices={devices} preferredDevices={selectedDevices} busy={running || deviceTestBusy} configure={() => setPage('figma')}/>}
+      {page === 'regression' && <RegressionPage devices={devices} preferred={selectedDevices} devicesBusy={deviceBusy} refreshDevices={refreshDevices} configure={() => setPage('minio-config')}/>}
+      {page === 'minio-config' && <MinioConfigPage/>}
+      {page === 'visual' && <VisualComparisonPage cases={project.cases} devices={devices} preferredDevices={selectedDevices} preferredPackage={settings.packageName} busy={running || deviceTestBusy} configure={() => setPage('figma')}/>}
       {page === 'figma' && <FigmaConfigPage/>}
       {page === 'models' && <ModelPage initial={settings} migration={state.modelMigration} onSave={async next => { const saved = await api.saveSettings(next); await refreshState(); return saved; }} notice={notice}/>}
       {page === 'devices' && <DevicePage devices={devices} selected={selectedDevices} setSelected={setSelectedDevices} busy={deviceBusy} refresh={refreshDevices} onDevices={updateDevices} settings={settings} saveSettings={saveSettings} notice={notice} onImage={setImage} openInstallation={() => setPage('installation')}/>}

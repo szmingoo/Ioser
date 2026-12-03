@@ -21,13 +21,15 @@ import { StabilityRules } from './stability-rules';
 import { installedApplications, validatePackageName } from './performance-probe';
 import { retainedRuns, cleanOldReports } from './reports';
 import { validateCases, validateProject, validateModelConfig, redact } from './domain';
-import { generateCases, modelRequest, testModelConnection } from './models';
+import { generateCases, listModels, testModelConnection } from './models';
+import { MinioConfiguration, minioStorage } from './minio-config';
+import { Regressions } from './regression';
 import { readRequirement } from './documents';
 import { prepareRuntimeProfile } from './profile';
 import { inspectApp, installApp, installedAppBundle, listInstalledApplications, uninstallApp, validateBundleId } from './apps';
 import { WdaManager } from './wda-manager';
 import { configureReportResources } from './kea-report';
-import { discoverDevices, listDevices, listSimulators, readDeviceLogs, screenshot, connectDevice, bootSimulator, validateSimulatorId } from './ios';
+import { discoverDevices, deviceWdaUrl, listDevices, listSimulators, readDeviceLogs, screenshot, connectDevice, bootSimulator, validateSimulatorId } from './ios';
 import { findDevice, selectedDeviceIds } from '../shared/devices';
 import type { WorkspaceModel } from '../shared/model-config';
 import type { DatabaseConfig, LocalService, PackageOperationResult, SecurityRuntimeInput, Settings, TestCase, ZapScanInput } from '../shared/types';
@@ -45,6 +47,8 @@ const deploying = new Set<LocalService>();
 let zapConfiguration: ZapConfiguration;
 let figmaConfiguration: FigmaConfiguration;
 let visualComparisons: VisualComparisons;
+let minioConfiguration: MinioConfiguration;
+let regressions: Regressions;
 let securityConfiguration: SecurityConfiguration;
 let serviceConnections: ServiceConnections;
 let stabilityRunner: StabilityRunner;
@@ -73,7 +77,7 @@ function handle(name: string, fn: (...args: any[]) => any) {
   ipcMain.handle(name, async (event, ...args) => {
     if (event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) throw new Error('请求来源无效。');
     try { return await fn(...args); }
-    catch (error: any) { throw new Error(redact(error?.message || String(error), [store.settings.model.apiKey, figmaConfiguration?.token, database.config.password, securityConfiguration?.value.apiKey, ...(zapConfiguration?.secrets() || [])])); }
+    catch (error: any) { throw new Error(redact(error?.message || String(error), [store.settings.model.apiKey, figmaConfiguration?.token, database.config.password, securityConfiguration?.value.apiKey, minioConfiguration?.current().secretKey, ...(zapConfiguration?.secrets() || [])])); }
   });
 }
 function assertDevice(id: string) {
@@ -87,6 +91,7 @@ async function bootedSimulator(id: string) {
 }
 function checkApplicationChange(id: string) {
   if (applicationChanges.has(id.toLowerCase())) throw new Error('所选模拟器正在安装、升级或卸载应用，请等待操作完成。');
+  if (regressions?.isUsingDevice(id)) throw new Error('所选模拟器正在录制或回放，请等待结束。');
 }
 async function withApplicationChange<T>(id: string, operation: (device: Awaited<ReturnType<typeof bootedSimulator>>) => Promise<T>) {
   const device = await bootedSimulator(id);
@@ -157,6 +162,62 @@ function sameDatabaseTarget(one: DatabaseConfig, another: DatabaseConfig) {
 }
 
 function registerIpc() {
+  handle('minio:state', () => minioConfiguration.state());
+  handle('minio:save', config => {
+    checkDeployment('minio');
+    return minioConfiguration.save(config);
+  });
+  handle('minio:test', async config => {
+    const target = minioConfiguration.resolve(config);
+    try { await minioStorage(target).probe(); }
+    catch (error) { throw new Error(redact(String((error as Error)?.message || error), [target.secretKey])); }
+  });
+  handle('minio:deploy', () => withDeployment('minio', async () => {
+    const current = minioConfiguration.current();
+    const local = { endpoint: localServiceUrl('minio'), bucket: 'ioser', prefix: 'regression', accessKey: 'ioser' };
+    const secretKey = await deployLocalService('minio', {
+      ...deploymentPaths(),
+      savedSecret: current.endpoint === local.endpoint && current.accessKey === local.accessKey ? current.secretKey : undefined,
+      probe: async secretKey => {
+        const storage = minioStorage({ ...local, secretKey });
+        await storage.ensureBucket();
+        await storage.probe();
+      }
+    });
+    return minioConfiguration.save({ ...local, secretKey });
+  }));
+  const recordingTarget = async (id: string, packageName: string) => {
+    validateBundleId(packageName);
+    const device = findDevice(await listDevices(deviceDataPath), validateSimulatorId(id));
+    if (device?.state !== 'device') throw new Error('请先启动所选模拟器的 WDA。');
+    if (!(await installedApplications(deviceDataPath, device.id)).some(app => app.packageName === packageName)) {
+      throw new Error('所选应用未安装在当前模拟器中。');
+    }
+    checkApplicationChange(device.id);
+    if (runner.active?.deviceIds.includes(device.id) || stabilityRunner.active?.deviceId === device.id ||
+        securityScanner.activeRuntimeDeviceId === device.id || visualComparisons.activeId) {
+      throw new Error('请等待所选模拟器上的测试结束。');
+    }
+    return device;
+  };
+  handle('regression:state', () => regressions.state());
+  handle('regression:record', async (id, packageName) => regressions.record(await recordingTarget(id, packageName), packageName));
+  handle('regression:frame', id => regressions.frame(id));
+  handle('regression:input', (id, input) => regressions.input(id, input));
+  handle('regression:finish-recording', (id, name) => regressions.finishRecording(id, name));
+  handle('regression:cancel-recording', id => regressions.cancelRecording(id));
+  handle('regression:retry', id => regressions.retryUpload(id));
+  handle('regression:delete', id => regressions.delete(id));
+  handle('regression:rename', (id, name) => regressions.rename(id, name));
+  handle('regression:yaml', id => regressions.yaml(id));
+  handle('regression:save', (id, yaml, revision) => regressions.save(id, yaml, revision));
+  handle('regression:run', async (id, deviceId, packageName) => regressions.run(id, await recordingTarget(deviceId, packageName), packageName));
+  handle('regression:replay-frame', (id, runId) => regressions.replayFrame(id, runId));
+  handle('regression:stop', runId => regressions.stop(runId));
+  handle('regression:report', async (id, runId) => {
+    const error = await shell.openPath(regressions.report(id, runId));
+    if (error) throw new Error(error);
+  });
   handle('figma:connection', includeToken => figmaConfiguration.state(includeToken === true));
   handle('figma:save', async (token: string, verificationLink?: string) => figmaConfiguration.save(token, verificationLink));
   handle('figma:test', async (token: string, link: string) => {
@@ -170,25 +231,22 @@ function registerIpc() {
     await shell.openExternal(target.toString());
   });
   handle('visual:list', () => visualComparisons.list());
-  handle('visual:start', async (link, caseId, deviceId) => {
-    const device = await bootedSimulator(deviceId);
-    const ready = findDevice(await listDevices(deviceDataPath), device.id);
-    if (ready?.state !== 'device') throw new Error('请先为所选模拟器启动 WDA。');
-    checkApplicationChange(device.id);
+  handle('visual:start', async (link, caseId, deviceId, packageName) => {
+    const device = await recordingTarget(deviceId, packageName);
     if (runner.active || stabilityRunner.active || securityScanner.activeRuntimeDeviceId) throw new Error('请等待当前测试结束。');
     if (!store.settings.model.model) throw new Error('请先配置 Midscene 模型。');
     const testCase = store.project.cases.find(item => item.id === caseId);
     if (!testCase?.steps.trim() || !testCase.expected.trim() || /执行前请替换/.test(testCase.steps)) throw new Error('请选择内容完整、已补充测试数据的用例。');
     const selectedCase = structuredClone(testCase);
-    return visualComparisons.start(link, selectedCase, ready, figmaConfiguration.token, () => {
+    return visualComparisons.start(link, selectedCase, device, figmaConfiguration.token, () => {
       if (database.config.enabled) checkDeployment('postgres');
       checkApplicationChange(device.id);
       if (stabilityRunner.active || securityScanner.activeRuntimeDeviceId || !store.settings.model.model) throw new Error('测试环境已变化，请检查后重试。');
       const model = structuredClone(store.settings.model);
       let view: UiSnapshot | undefined;
-      const run = runner.start([selectedCase], [device.id], 'single', snapshot => { view = snapshot; });
+      const run = runner.start([selectedCase], [device.id], 'single', snapshot => { view = snapshot; }, packageName);
       return { run, done: runner.completion!, stop: () => runner.active?.id === run.id ? runner.stop() : Promise.resolve(), model, view: () => view };
-    });
+    }, packageName);
   });
   handle('visual:stop', id => visualComparisons.stop(id));
   handle('visual:image', (id, image) => visualComparisons.image(id, image));
@@ -235,13 +293,7 @@ function registerIpc() {
     fs.writeFileSync(selected.filePath, content, 'utf8'); return selected.filePath;
   });
   handle('settings:save', (settings: Settings) => store.saveSettings(settings));
-  handle('models:list', async (config: WorkspaceModel) => {
-    const response = await modelRequest(validateModelConfig(config), '/models');
-    const models = response.data || response.models || [];
-    if (!Array.isArray(models)) throw new Error('服务返回的模型列表格式不受支持。');
-    const names = models.map(item => typeof item === 'string' ? item : item?.id || item?.name);
-    return [...new Set(names.filter((id): id is string => typeof id === 'string' && !!id.trim()))].sort();
-  });
+  handle('models:list', (config: WorkspaceModel) => listModels(validateModelConfig(config)));
   handle('models:test', (config: WorkspaceModel) => testModelConnection(validateModelConfig(config)));
   handle('prompt:save', prompt => {
     if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 100000) throw new Error('提示词不能为空，且不能超过 10 万字符。');
@@ -249,9 +301,9 @@ function registerIpc() {
   });
   handle('prompt:open', async () => { const error = await shell.openPath(store.promptPath); if (error) throw new Error(error); });
   handle('devices', () => discoverDevices(deviceDataPath));
-  handle('devices:connect', (address, id) => { if (runner.active || stabilityRunner.active || securityScanner.activeRuntimeDeviceId) throw new Error('测试期间不能修改设备连接。'); return connectDevice(dataPath, address, id); });
+  handle('devices:connect', (address, id) => { if (runner.active || stabilityRunner.active || securityScanner.activeRuntimeDeviceId || regressions.busy) throw new Error('测试期间不能修改设备连接。'); return connectDevice(dataPath, address, id); });
   handle('devices:boot', async id => { if (runner.active || stabilityRunner.active || securityScanner.activeRuntimeDeviceId) throw new Error('请等待当前测试结束。'); await bootSimulator(id); return listDevices(dataPath); });
-  handle('devices:wda', id => { if (runner.active || stabilityRunner.active || securityScanner.activeRuntimeDeviceId) throw new Error('请等待当前测试结束。'); return wdaManager.start(id); });
+  handle('devices:wda', id => { if (runner.active || stabilityRunner.active || securityScanner.activeRuntimeDeviceId || regressions.isUsingDevice(validateSimulatorId(id))) throw new Error('请等待当前测试结束。'); return wdaManager.start(id); });
   handle('app:import', async () => {
     const selected = await dialog.showOpenDialog(win, { title: '选择 iOS Simulator 版 .app', properties: ['openFile'], filters: [{ name: 'Simulator 应用', extensions: ['app'] }] });
     if (selected.canceled || !selected.filePaths.length) return null;
@@ -558,6 +610,13 @@ else {
     zapConfiguration = new ZapConfiguration(store.dataPath);
     figmaConfiguration = new FigmaConfiguration(store.dataPath);
     visualComparisons = new VisualComparisons(store.dataPath, safeResultFile);
+    minioConfiguration = new MinioConfiguration(store.dataPath);
+    regressions = new Regressions(store.dataPath, {
+      deviceUrl: id => deviceWdaUrl(deviceDataPath, id),
+      storage: () => minioConfiguration.current(),
+      settings: () => store.settings,
+      notify: state => { if (!win.isDestroyed()) win.webContents.send('regression:update', state); }
+    });
     securityConfiguration = new SecurityConfiguration(store.dataPath);
     securityScanner = new SecurityScanner(store.dataPath, record => { if (!win.isDestroyed()) win.webContents.send('security:update', record); });
     serviceConnections = new ServiceConnections({ security: securityConfiguration, figma: figmaConfiguration, scanner: securityScanner });
@@ -580,13 +639,13 @@ else {
     win.webContents.on('will-navigate', event => event.preventDefault());
     win.on('close', async event => {
       if (closing) return;
-      if (runner.active || stabilityRunner.active || securityScanner.active || visualComparisons.activeId) {
+      if (runner.active || stabilityRunner.active || securityScanner.active || visualComparisons.activeId || regressions.busy) {
         event.preventDefault();
         const answer = await dialog.showMessageBox(win, { type: 'question', buttons: ['继续测试', '停止并退出'], defaultId: 0, cancelId: 0, message: '测试或安全扫描正在执行，退出将停止测试和本机扫描等待。' });
         if (answer.response === 1) {
           closing = true; performanceMonitor.stopActive(); generation?.abort();
           const comparison = visualComparisons.activeId && visualComparisons.stop(visualComparisons.activeId);
-          await Promise.allSettled([comparison, securityScanner.close(), runner.stop(), stabilityRunner.stopActive()]);
+          await Promise.allSettled([comparison, securityScanner.close(), runner.stop(), stabilityRunner.stopActive(), regressions.close()]);
           app.quit();
         }
       } else { performanceMonitor.stopActive(); generation?.abort(); }
@@ -594,5 +653,5 @@ else {
     return win.loadFile(path.join(__dirname, 'index.html'));
   }).catch(error => { dialog.showErrorBox('Ioser 启动失败', error.message); app.quit(); });
   app.on('window-all-closed', () => app.quit());
-  app.on('before-quit', () => { if (!closing && (runner?.active || stabilityRunner?.active || securityScanner?.active)) return; performanceMonitor?.stopActive(); wdaManager?.stopAll(); });
+  app.on('before-quit', () => { if (!closing && (runner?.active || stabilityRunner?.active || securityScanner?.active || regressions?.busy)) return; void regressions?.close(); performanceMonitor?.stopActive(); wdaManager?.stopAll(); });
 }
