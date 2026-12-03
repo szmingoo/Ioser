@@ -1,4 +1,5 @@
 import type { RegressionApi } from './regression';
+import type { AppDiffApi } from './app-version-diff';
 export interface TestCase { id: number; name: string; steps: string; expected: string }
 import type { WorkspaceModel } from './model-config';
 
@@ -98,7 +99,7 @@ export interface SqlResult { command: string; rowCount: number; columns: string[
 export interface AppState { project: Project; settings: Settings; runs: Run[]; prompt: string; promptPath: string; dataPath: string; database: DatabaseState; credentialWarnings?: string[]; modelMigration?: string; serviceConnections?: ServiceConnectionsStatus }
 export interface ModelList { ids: string[]; source: 'lm-studio' | 'compatible' }
 
-export interface Api extends RegressionApi {
+export interface Api extends RegressionApi, AppDiffApi {
   state(): Promise<AppState>;
   figmaConnection(includeToken?: boolean): Promise<FigmaConnection>;
   figmaSaveToken(token: string, verificationLink?: string): Promise<FigmaConnection>;

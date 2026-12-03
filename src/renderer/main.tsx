@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Compass, Database, Download, Image as ImageIcon, PenTool } from 'lucide-react';
+import { Compass, Database, Download, GitCompareArrows, Image as ImageIcon, PenTool } from 'lucide-react';
 import { DatabasePage } from './DatabasePages';
 import { InstallationPage } from './InstallationPage';
 import { RegressionPage } from './RegressionPage';
+import { AppVersionDiffPage } from './AppVersionDiffPage';
 import { MinioConfigPage } from './MinioConfigPage';
 import { ModelPage } from './ModelPage';
 import { FigmaConfigPage, VisualComparisonPage } from './VisualComparisonPage';
@@ -37,7 +38,7 @@ function App() {
   const [state, setState] = useState<AppState>();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => { try { return localStorage.getItem('ioser.sidebarCollapsed') === 'true'; } catch { return false; } });
   const [settingsExpanded, setSettingsExpanded] = useState(true);
-  const [page, setPage] = useState<'cases' | 'regression' | 'minio-config' | 'installation' | 'security' | 'stability' | 'exploration' | 'visual' | 'figma' | 'performance' | 'models' | 'devices' | 'database' | 'security-config'>('cases');
+  const [page, setPage] = useState<'cases' | 'regression' | 'app-diff' | 'minio-config' | 'installation' | 'security' | 'stability' | 'exploration' | 'visual' | 'figma' | 'performance' | 'models' | 'devices' | 'database' | 'security-config'>('cases');
   const [deploying, setDeploying] = useState<Partial<Record<LocalService, boolean>>>({});
   const [deploymentRevisions, setDeploymentRevisions] = useState<Partial<Record<LocalService, number>>>({});
   const [securityRun, setSecurityRun] = useState<SecurityScan>();
@@ -185,6 +186,7 @@ function App() {
         <button aria-label="安全扫描" title={sidebarCollapsed ? `安全扫描${securityRun ? ' · 扫描中' : ''}` : undefined} aria-current={page === 'security' ? 'page' : undefined} className={`nav-item ${page === 'security' ? 'active' : ''}`} onClick={() => setPage('security')}><ShieldAlert size={19}/><span>安全扫描</span>{securityRun && <span className="status-dot pulse"/>}</button>
         <button aria-label="UI 对比" title={sidebarCollapsed ? 'UI 对比' : undefined} aria-current={page === 'visual' ? 'page' : undefined} className={'nav-item ' + (page === 'visual' ? 'active' : '')} onClick={() => setPage('visual')}><ImageIcon size={19}/><span>UI 对比</span></button>
         <button aria-label="录制回放" title={sidebarCollapsed ? '录制回放' : undefined} aria-current={page === 'regression' ? 'page' : undefined} className={'nav-item ' + (page === 'regression' ? 'active' : '')} onClick={() => setPage('regression')}><CircleDot size={19}/><span>录制回放</span></button>
+        <button aria-label="版本差异" title={sidebarCollapsed ? '版本差异' : undefined} aria-current={page === 'app-diff' ? 'page' : undefined} className={'nav-item ' + (page === 'app-diff' ? 'active' : '')} onClick={() => setPage('app-diff')}><GitCompareArrows size={19}/><span>版本差异</span></button>
         <button aria-label="稳定性测试" title={sidebarCollapsed ? `稳定性测试${stabilityRun && liveTestPage === 'stability' ? ' · 测试中' : ''}` : undefined} aria-current={page === 'stability' ? 'page' : undefined} className={`nav-item ${page === 'stability' ? 'active' : ''}`} onClick={() => setPage('stability')}><ShieldCheck size={19}/><span>稳定性测试</span>{stabilityRun && liveTestPage === 'stability' && <span className="status-dot pulse"/>}</button>
         <button aria-label="探索性测试" title={sidebarCollapsed ? '探索性测试' : undefined} aria-current={page === 'exploration' ? 'page' : undefined} className={'nav-item ' + (page === 'exploration' ? 'active' : '')} onClick={() => setPage('exploration')}><Compass size={19}/><span>探索性测试</span>{stabilityRun && liveTestPage === 'exploration' && <span className="status-dot pulse"/>}</button>
         <button aria-label="性能监控" title={sidebarCollapsed ? '性能监控' : undefined} aria-current={page === 'performance' ? 'page' : undefined} className={`nav-item ${page === 'performance' ? 'active' : ''}`} onClick={() => setPage('performance')}><Activity size={19}/><span>性能监控</span></button>
@@ -197,7 +199,7 @@ function App() {
       <div className="sidebar-foot"><span>Ioser</span><span>v{IOSER_VERSION}</span></div>
     </aside>
     <div className="workspace">
-      <header className="topbar"><div className="topbar-left"><div className="breadcrumb">工作空间 <ChevronRight size={14}/> {['models', 'devices', 'database', 'minio-config', 'security-config', 'figma'].includes(page) && <>项目设置 <ChevronRight size={14}/></>}<span>{{ cases: '测试用例', regression: '录制回放', 'minio-config': 'MinIO 连接配置', installation: '安装升级', security: '安全扫描', stability: '稳定性测试', exploration: '探索性测试', visual: 'UI 对比', figma: 'Figma 连接配置', performance: '性能监控', models: '模型配置', devices: '模拟器配置', database: '数据库配置', 'security-config': 'MobSF 连接配置' }[page]}</span></div></div><div className="top-status"><span className={`status-dot ${running || stabilityRun ? 'pulse' : ''}`}/>{running ? '测试执行中' : stabilityRun ? liveTestName + '中' : state.database.config.enabled ? '数据库工作空间' : '本地工作空间'}<span className="top-divider"/><ShieldCheck size={15}/><span>{state.database.config.enabled ? '数据集中保存' : '数据本地保存'}</span></div></header>
+      <header className="topbar"><div className="topbar-left"><div className="breadcrumb">工作空间 <ChevronRight size={14}/> {['models', 'devices', 'database', 'minio-config', 'security-config', 'figma'].includes(page) && <>项目设置 <ChevronRight size={14}/></>}<span>{{ cases: '测试用例', regression: '录制回放', 'app-diff': '版本差异', 'minio-config': 'MinIO 连接配置', installation: '安装升级', security: '安全扫描', stability: '稳定性测试', exploration: '探索性测试', visual: 'UI 对比', figma: 'Figma 连接配置', performance: '性能监控', models: '模型配置', devices: '模拟器配置', database: '数据库配置', 'security-config': 'MobSF 连接配置' }[page]}</span></div></div><div className="top-status"><span className={`status-dot ${running || stabilityRun ? 'pulse' : ''}`}/>{running ? '测试执行中' : stabilityRun ? liveTestName + '中' : state.database.config.enabled ? '数据库工作空间' : '本地工作空间'}<span className="top-divider"/><ShieldCheck size={15}/><span>{state.database.config.enabled ? '数据集中保存' : '数据本地保存'}</span></div></header>
       {running && <RunProgressBanner run={latestRun} onOpen={() => setRunOpen(true)}/>}
       {stabilityRun && <div className="run-banner stability-banner"><div className="run-banner-heading"><ShieldCheck size={16}/><strong>{liveTestName}{stabilityRun.status === 'starting' ? '准备中' : stabilityRun.status === 'stopping' ? '停止并保存中' : '执行中'}</strong><span>{stabilityRun.packageName} · {stabilityRun.deviceId}</span><b>{stabilityRun.steps} 个探索事件</b><button className="button" onClick={() => setPage(liveTestPage)}>查看测试进度<ArrowRight size={13}/></button></div></div>}
       {securityRun && <div className="run-banner security-banner"><div className="run-banner-heading"><ShieldAlert size={16}/><strong>iOS 安全扫描进行中</strong><span>{securityRun.fileName}</span><button className="button" onClick={() => setPage('security')}>查看扫描进度<ArrowRight size={13}/></button></div></div>}
@@ -232,6 +234,7 @@ function App() {
       {page === 'performance' && <PerformancePage devices={devices} devicesBusy={deviceBusy} refreshDevices={refreshDevices} preferredPackage={settings.packageName} notice={notice}/>}
       {(page === 'stability' || page === 'exploration') && <StabilityPage key={page} exploratory={page === 'exploration'} otherRunning={Boolean(running || securityRun?.runtime || stabilityRun && liveTestPage !== page)} devices={devices} devicesBusy={deviceBusy} refreshDevices={refreshDevices} preferredPackage={settings.packageName} notice={notice}/>}
       {page === 'regression' && <RegressionPage devices={devices} preferred={selectedDevices} devicesBusy={deviceBusy} refreshDevices={refreshDevices} configure={() => setPage('minio-config')}/>}
+      <div hidden={page !== 'app-diff'}><AppVersionDiffPage/></div>
       {page === 'minio-config' && <MinioConfigPage/>}
       {page === 'visual' && <VisualComparisonPage cases={project.cases} devices={devices} preferredDevices={selectedDevices} preferredPackage={settings.packageName} busy={running || deviceTestBusy} configure={() => setPage('figma')}/>}
       {page === 'figma' && <FigmaConfigPage/>}

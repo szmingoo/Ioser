@@ -30,7 +30,7 @@ async function checkRuntime() {
     bundled(fromSharp, `@img/sharp-${process.platform}-${process.arch}/sharp.node`);
   }
   if (process.platform === 'darwin') bundled(fromSharp, `@img/sharp-libvips-darwin-${process.arch}/binary`);
-  for (const name of ['@midscene/ios', '@midscene/shared', 'fast-xml-parser', 'mammoth', 'minio', 'nunjucks', 'pdfjs-dist', 'pg', 'yaml']) {
+  for (const name of ['@midscene/ios', '@midscene/shared', 'diff', 'fast-xml-parser', 'mammoth', 'minio', 'nunjucks', 'pdfjs-dist', 'pg', 'yaml']) {
     bundled(fromApp, name);
   }
   const sharp = fromApp('sharp');

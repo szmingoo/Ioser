@@ -22,6 +22,7 @@ import { validateCases, validateProject, validateModelConfig, redact } from './d
 import { generateCases, listModels, testModelConnection } from './models';
 import { MinioConfiguration, minioStorage } from './minio-config';
 import { Regressions } from './regression';
+import { AppVersionDiff, validateAppDiffInput } from './app-version-diff';
 import { readRequirement } from './documents';
 import { prepareRuntimeProfile } from './profile';
 import { inspectApp, installApp, installedAppBundle, listInstalledApplications, uninstallApp, validateBundleId } from './apps';
@@ -46,6 +47,7 @@ let figmaConfiguration: FigmaConfiguration;
 let visualComparisons: VisualComparisons;
 let minioConfiguration: MinioConfiguration;
 let regressions: Regressions;
+const appVersionDiff = new AppVersionDiff();
 let securityConfiguration: SecurityConfiguration;
 let serviceConnections: ServiceConnections;
 let stabilityRunner: StabilityRunner;
@@ -158,6 +160,27 @@ function sameDatabaseTarget(one: DatabaseConfig, another: DatabaseConfig) {
 }
 
 function registerIpc() {
+  handle('app-diff:state', () => appVersionDiff.state());
+  handle('app-diff:pick', async input => {
+    validateAppDiffInput(input);
+    const selected = await dialog.showOpenDialog(win, {
+      title: input === 'baseline' ? '选择基准 Simulator .app' : '选择新版 Simulator .app',
+      properties: ['openFile', 'openDirectory'], filters: [{ name: 'Simulator 应用', extensions: ['app'] }]
+    });
+    return selected.canceled || !selected.filePaths.length ? null : appVersionDiff.select(input, selected.filePaths[0]);
+  });
+  handle('app-diff:clear', input => appVersionDiff.clear(input));
+  handle('app-diff:compare', () => appVersionDiff.compare());
+  handle('app-diff:cancel', () => appVersionDiff.cancel());
+  handle('app-diff:evidence', (id, index) => appVersionDiff.evidence(id, index));
+  handle('app-diff:export', async id => {
+    const selected = await dialog.showSaveDialog(win, {
+      title: '下载版本差异报告', defaultPath: 'Ioser-版本差异.html', filters: [{ name: 'HTML 报告', extensions: ['html'] }]
+    });
+    if (selected.canceled || !selected.filePath) return false;
+    appVersionDiff.export(id, selected.filePath);
+    return true;
+  });
   handle('minio:state', includeSecret => minioConfiguration.state(includeSecret === true));
   handle('minio:save', config => {
     checkDeployment('minio');
@@ -627,5 +650,5 @@ else {
     return win.loadFile(path.join(__dirname, 'index.html'));
   }).catch(error => { dialog.showErrorBox('Ioser 启动失败', error.message); app.quit(); });
   app.on('window-all-closed', () => app.quit());
-  app.on('before-quit', () => { if (!closing && (runner?.active || stabilityRunner?.active || securityScanner?.active || regressions?.busy)) return; void regressions?.close(); performanceMonitor?.stopActive(); wdaManager?.stopAll(); });
+  app.on('before-quit', () => { if (!closing && (runner?.active || stabilityRunner?.active || securityScanner?.active || regressions?.busy)) return; appVersionDiff.cancel(); void regressions?.close(); performanceMonitor?.stopActive(); wdaManager?.stopAll(); });
 }

@@ -97,6 +97,39 @@ try {
   const { version } = JSON.parse(fs.readFileSync('package.json', 'utf8'));
   assert.equal(await page.locator('.sidebar-foot span').last().innerText(), `v${version}`);
   await page.screenshot({ path: 'test-results/security.png', fullPage: true });
+  await app.evaluate(({ ipcMain }) => {
+    const baseline = { name: 'Baseline.app', bundleId: 'com.example.diff', version: '1.0', bytes: 100, architectures: ['arm64'] };
+    const target = { ...baseline, name: 'Target.app', version: '1.1' };
+    const replace = (channel, fn) => { ipcMain.removeHandler(channel); ipcMain.handle(channel, fn); };
+    replace('app-diff:pick', (_event, input) => input === 'baseline' ? baseline : target);
+    replace('app-diff:compare', () => ({
+      id: 'diff-report', baseline, target, unchangedFiles: 0, unchangedSymbols: 0, notes: [],
+      symbols: [{ path: 'Example', name: '_fixture', architecture: 'arm64', kind: 'changed', baselineBytes: 4, targetBytes: 4 }],
+      files: [{ path: 'Info.plist', kind: 'changed', baselineBytes: 30, targetBytes: 34 }]
+    }));
+    replace('app-diff:evidence', () => ({ baseline: '01 02\n', target: '01 03\n', truncated: false }));
+    replace('app-diff:export', (_event, id) => id === 'diff-report');
+  });
+  await page.getByRole('button', { name: '版本差异', exact: true }).click();
+  await page.getByRole('heading', { name: '版本差异', exact: true }).waitFor();
+  const compareApps = page.getByRole('button', { name: '开始对比', exact: true });
+  assert(await compareApps.isDisabled());
+  await page.getByRole('button', { name: '选择基准 .app', exact: true }).click();
+  await page.getByRole('button', { name: '选择新版 .app', exact: true }).click();
+  await compareApps.click();
+  await page.getByRole('button', { name: '查看字节差异', exact: true }).click();
+  await page.getByText('01 03', { exact: true }).waitFor();
+  await page.getByRole('button', { name: '包内文件 (1)', exact: true }).click();
+  await page.getByText('Info.plist', { exact: true }).waitFor();
+  const searchDiff = page.getByRole('textbox', { name: '搜索差异' });
+  await searchDiff.fill('missing');
+  await page.getByText('没有符合筛选条件的差异。', { exact: true }).waitFor();
+  await searchDiff.fill('');
+  await page.getByRole('button', { name: '下载差异报告', exact: true }).click();
+  await page.getByText('差异报告已保存。', { exact: true }).waitFor();
+  await page.getByRole('button', { name: '测试用例', exact: true }).click();
+  await page.getByRole('button', { name: '版本差异', exact: true }).click();
+  await page.getByText('Info.plist', { exact: true }).waitFor();
   await page.getByRole('button', { name: '模拟器配置', exact: true }).click();
   await page.getByRole('heading', { name: '模拟器配置', exact: true }).waitFor();
   await page.getByRole('button', { name: '前往安装升级', exact: true }).click();
@@ -245,5 +278,5 @@ try {
   assert.equal(await page.getByLabel('MobSF API Key', { exact: true }).inputValue(), 'test-only-navigation-key', 'encrypted key survives restart');
   await page.screenshot({ path: 'test-results/security-config-collapsed.png', fullPage: true });
   assert.deepEqual(errors, []);
-  console.log('Electron UI smoke passed: cases, service settings, UI comparison and export, MobSF security modes, sidebar navigation, Simulator .app, performance and stability.');
+  console.log('Electron UI smoke passed: cases, service settings, UI comparison and export, version difference, MobSF security modes, sidebar navigation, Simulator .app, performance and stability.');
 } finally { await app.close(); await new Promise(resolve => { service.close(resolve); service.closeAllConnections(); }); }

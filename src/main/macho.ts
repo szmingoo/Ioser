@@ -1,7 +1,7 @@
 export interface MachOSlice { architecture: string; platform: number | undefined }
 
-export function machoSlices(buffer: Buffer): MachOSlice[] {
-  const slices: MachOSlice[] = [];
+export function machoSliceRanges(buffer: Buffer): (MachOSlice & { offset: number; length: number })[] {
+  const slices: (MachOSlice & { offset: number; length: number })[] = [];
   const parse = (offset: number, length: number) => {
     if (offset < 0 || length < 28 || offset + length > buffer.length) throw new Error('Mach-O 二进制大小无效。');
     const magic = buffer.readUInt32LE(offset), is64 = magic === 0xfeedfacf;
@@ -21,7 +21,7 @@ export function machoSlices(buffer: Buffer): MachOSlice[] {
       else if (command === 0x25 && platform === undefined) platform = architecture === 'x86_64' || architecture === 'i386' ? 7 : 2;
       position += size;
     }
-    slices.push({ architecture, platform });
+    slices.push({ architecture, platform, offset, length });
   };
   if (buffer.length < 4) throw new Error('应用可执行文件已截断。');
   const magic = buffer.readUInt32BE(0);
@@ -38,6 +38,10 @@ export function machoSlices(buffer: Buffer): MachOSlice[] {
     }
   } else parse(0, buffer.length);
   return slices;
+}
+
+export function machoSlices(buffer: Buffer): MachOSlice[] {
+  return machoSliceRanges(buffer).map(({ architecture, platform }) => ({ architecture, platform }));
 }
 export function validateSimulatorBinary(buffer: Buffer, architecture: string) {
   const slice = machoSlices(buffer).find(item => item.architecture === architecture);

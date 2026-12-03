@@ -1,6 +1,13 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { Api } from '../shared/types';
 const api: Api = {
+  appDiffState: () => ipcRenderer.invoke('app-diff:state'),
+  appDiffPick: input => ipcRenderer.invoke('app-diff:pick', input),
+  appDiffClear: input => ipcRenderer.invoke('app-diff:clear', input),
+  appDiffCompare: () => ipcRenderer.invoke('app-diff:compare'),
+  appDiffCancel: () => ipcRenderer.invoke('app-diff:cancel'),
+  appDiffEvidence: (id, index) => ipcRenderer.invoke('app-diff:evidence', id, index),
+  appDiffExport: id => ipcRenderer.invoke('app-diff:export', id),
   minioState: includeSecret => ipcRenderer.invoke('minio:state', includeSecret),
   minioSave: config => ipcRenderer.invoke('minio:save', config),
   minioTest: config => ipcRenderer.invoke('minio:test', config),

@@ -16,9 +16,12 @@ const within = (root: string, file: string) => { const relative = path.relative(
 
 // Resolve only links that stay inside the selected application. Materialize internal framework
 // links for MobSF, whose extractor intentionally skips symlinks. Never upload outside files.
-export async function walkSecurityApp(appPath: string, destination?: string, signal?: AbortSignal) {
+export async function walkSecurityApp(
+  appPath: string, destination?: string, signal?: AbortSignal,
+  file?: (relativePath: string, canonicalPath: string, size: number) => Promise<void>
+) {
   const root = await fs.promises.realpath(appPath); let size = 0, entries = 0;
-  async function visit(source: string, target: string | undefined, parents: Set<string>) {
+  async function visit(source: string, relative: string, target: string | undefined, parents: Set<string>) {
     signal?.throwIfAborted();
     const real = await fs.promises.realpath(source);
     if (!within(root, real)) throw new Error('应用含有指向 .app 目录外的符号链接，无法安全封装。');
@@ -28,10 +31,13 @@ export async function walkSecurityApp(appPath: string, destination?: string, sig
       if (parents.has(real)) throw new Error('应用含有循环符号链接，无法封装。');
       const next = new Set(parents); next.add(real);
       if (target) await fs.promises.mkdir(target, { recursive: true });
-      for (const name of (await fs.promises.readdir(real)).sort()) await visit(path.join(real, name), target ? path.join(target, name) : undefined, next);
+      for (const name of (await fs.promises.readdir(real)).sort()) {
+        await visit(path.join(real, name), relative ? relative + '/' + name : name, target ? path.join(target, name) : undefined, next);
+      }
     } else if (stat.isFile()) {
       size += stat.size;
       if (size > maxBytes) throw new Error('请选择展开后不超过 1 GB 的 Simulator .app。');
+      await file?.(relative, real, stat.size);
       if (target) {
         let copied = 0;
         const stream = fs.createReadStream(real);
@@ -42,7 +48,7 @@ export async function walkSecurityApp(appPath: string, destination?: string, sig
       }
     } else throw new Error('应用含有非常规文件，无法扫描。');
   }
-  await visit(root, destination, new Set());
+  await visit(root, '', destination, new Set());
   return size;
 }
 
