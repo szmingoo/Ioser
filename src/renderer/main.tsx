@@ -221,7 +221,6 @@ function App() {
         {settingsExpanded && <div id="settings-navigation" className="settings-subnav">{([{ id: 'models', label: '模型配置', icon: Sparkles }, { id: 'devices', label: '模拟器配置', icon: MonitorSmartphone }, { id: 'database', label: '数据库配置', icon: Database }, { id: 'minio-config', label: 'MinIO 连接配置', icon: Database }, { id: 'security-config', label: 'MobSF 连接配置', icon: PlugZap }, { id: 'figma', label: 'Figma 连接配置', icon: PenTool }] as const).map(item => <button key={item.id} aria-label={item.label} title={sidebarCollapsed ? item.label : undefined} aria-current={page === item.id ? 'page' : undefined} className={`nav-item subnav-item ${page === item.id ? 'active' : ''}`} onClick={() => setPage(item.id)}><item.icon size={16}/><span>{item.label}</span></button>)}</div>}
       </nav>
       <div className="sidebar-spacer" title={`点击空白处${sidebarCollapsed ? '展开' : '收起'}左侧栏`}/>
-      <div className="engine-card" title={sidebarCollapsed ? 'Midscene 驱动 · iOS UI 自动化' : undefined}><span className="engine-icon"><PlugZap size={18}/></span><div><strong>Midscene 驱动</strong><small>iOS UI 自动化</small></div><span className="green-dot"/></div>
       <button className="storage-button" aria-label="打开数据目录" title={sidebarCollapsed ? '打开数据目录' : undefined} onClick={() => void attempt(() => api.openData())}><FolderOpen size={16}/><span>打开数据目录</span><ArrowRight size={14}/></button>
       <div className="sidebar-foot"><span>Ioser</span><span>v{IOSER_VERSION}</span></div>
     </aside>
