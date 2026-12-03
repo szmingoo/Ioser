@@ -11,18 +11,60 @@ import { writeReports } from './reports';
 import type { DatabaseConfig, DatabaseState, Project, Run, SqlResult } from '../shared/types';
 
 export const defaultDatabaseConfig: DatabaseConfig = { host: '127.0.0.1', port: 15432, database: 'ioser', user: 'ioser', password: '', ssl: false, enabled: false };
+const workspaceTables = ['workspace', 'test_cases', 'runs', 'results', 'latest_case', 'latest_batch'].map(name => `ioser_${name}`);
+const missingWorkspaceTables = '当前数据库缺少 Ioser 表。请核对连接信息，首次使用时请点击“执行 SQL”手动初始化。';
+type WorkspaceSchema = { name: string; position: number | null; usable: boolean; writable: boolean; tables: string[] };
+class WorkspaceSchemaError extends Error {}
+
+function hasWorkspaceTables(schema: WorkspaceSchema) {
+  return workspaceTables.every(table => schema.tables.includes(table));
+}
+
+function setWorkspaceSchema(client: pg.ClientBase, schema: string) {
+  return client.query("SELECT pg_catalog.set_config('search_path', pg_catalog.quote_ident($1) || ', pg_temp', false)", [schema]);
+}
+
+async function findWorkspaceSchema(client: pg.ClientBase, allowCreate: boolean): Promise<WorkspaceSchema> {
+  const { rows } = await client.query<WorkspaceSchema>(`
+    SELECT n.nspname AS name, array_position(current_schemas(false), n.nspname) AS position,
+           has_schema_privilege(n.oid, 'USAGE') AS usable, has_schema_privilege(n.oid, 'CREATE') AS writable,
+           ARRAY(SELECT c.relname::text FROM pg_catalog.pg_class c
+                 WHERE c.relnamespace = n.oid AND c.relkind IN ('r', 'p') AND c.relname::text = ANY($1::text[])) AS tables
+    FROM pg_catalog.pg_namespace n
+    WHERE left(n.nspname, 3) <> 'pg_' AND n.nspname <> 'information_schema'
+    ORDER BY position NULLS LAST, (n.nspname = 'public') DESC, n.nspname`, [workspaceTables]);
+  const existing = rows.filter(schema => schema.tables.length > 0);
+  const accessible = existing.filter(schema => schema.usable);
+  const complete = accessible.filter(hasWorkspaceTables);
+  const candidates = complete.length ? complete : accessible;
+  const preferred = candidates.find(schema => schema.position !== null || schema.name === 'public');
+  if (preferred) return preferred;
+  if (candidates.length === 1) return candidates[0];
+  if (candidates.length > 1) throw new WorkspaceSchemaError('数据库中有多套 Ioser 表。请让管理员将要使用的 schema 加入该账号的 search_path。');
+  if (existing.length) throw new WorkspaceSchemaError('数据库已有 Ioser 表，但当前账号无法访问对应 schema。请联系管理员授予 USAGE 和表访问权限。');
+  if (!allowCreate) throw new WorkspaceSchemaError(missingWorkspaceTables);
+  const target = rows.find(schema => schema.usable && schema.writable && (schema.position !== null || schema.name === 'public'));
+  if (!target) throw new Error('已连接 PostgreSQL，但当前账号无法创建 Ioser 表。请在可用 schema 中授予 USAGE、CREATE 权限，或由管理员预先初始化并授权。');
+  return target;
+}
+
 export function validateDatabaseConfig(input: DatabaseConfig): DatabaseConfig {
   if (!input || !input.host?.trim() || /[\s/\\]/.test(input.host)) throw new Error('请填写数据库主机名或 IP 地址。');
   if (!Number.isInteger(input.port) || input.port < 1 || input.port > 65535) throw new Error('数据库端口无效。');
   if (!input.database?.trim() || !input.user?.trim()) throw new Error('请填写数据库名称和用户名。');
   return { host: input.host.trim(), port: input.port, database: input.database.trim(), user: input.user.trim(), password: String(input.password || ''), ssl: Boolean(input.ssl), enabled: Boolean(input.enabled) };
 }
+export function sameDatabaseTarget(one: DatabaseConfig, another: DatabaseConfig) {
+  return one.host === another.host && one.port === another.port && one.database === another.database && one.user === another.user;
+}
+
 export class Database {
   config: DatabaseConfig = structuredClone(defaultDatabaseConfig);
   connected = false;
   initialized = false;
   error?: string;
   private pool?: pg.Pool;
+  private schema?: string;
   private credentialError?: string;
   private unreadablePassword?: string;
   constructor(private dataPath: string, public sqlPath: string) {
@@ -41,51 +83,111 @@ export class Database {
   private options(config = this.config) { return { host: config.host, port: config.port, database: config.database, user: config.user, password: config.password, ssl: config.ssl ? { rejectUnauthorized: true } : false as const, connectionTimeoutMillis: 7000, statement_timeout: 30000, query_timeout: 35000, application_name: 'Ioser' }; }
   private getPool() {
     if (!this.pool) {
-      this.pool = new pg.Pool({ ...this.options(), max: 4 });
+      const schema = this.schema;
+      if (!schema) throw new Error('数据库工作空间尚未连接，请先点击“连接并使用”或“重新连接”。');
+      this.pool = new pg.Pool({ ...this.options(), max: 4, onConnect: client => setWorkspaceSchema(client, schema) });
       this.pool.on('error', error => { this.connected = false; this.error = error.message; });
     }
     return this.pool;
   }
   async save(config: DatabaseConfig) {
     const validated = validateDatabaseConfig(config);
+    this.persistConfig(validated);
     if (this.pool) await this.pool.end(); this.pool = undefined;
-    if (validated.password && !safeStorage.isEncryptionAvailable()) throw new Error('macOS 钥匙串加密不可用，无法保存数据库密码。');
+    if (!validated.enabled || !sameDatabaseTarget(validated, this.config)) this.schema = undefined;
+    this.config = validated; this.connected = false; this.initialized = false; this.error = this.credentialError;
+    return this.state();
+  }
+  private persistConfig(validated: DatabaseConfig) {
+    if (validated.password && !safeStorage.isEncryptionAvailable()) throw new Error('系统凭据加密不可用，无法保存数据库密码。');
     const keepUnreadablePassword = this.credentialError && !validated.password;
     const disk: any = { ...validated, encryptedPassword: keepUnreadablePassword ? this.unreadablePassword : validated.password ? safeStorage.encryptString(validated.password).toString('base64') : '' };
     delete disk.password;
     const file = path.join(this.dataPath, 'database.json');
     atomicWrite(file, JSON.stringify(disk, null, 2));
     if (!keepUnreadablePassword) { this.credentialError = undefined; this.unreadablePassword = undefined; }
-    this.config = validated; this.connected = false; this.initialized = false; this.error = this.credentialError;
-    return this.state();
+  }
+  enable() {
+    const next = { ...this.config, enabled: true };
+    this.persistConfig(next);
+    this.config = next;
   }
   async test(config: DatabaseConfig) {
-    const client = new pg.Client(this.options(validateDatabaseConfig(config)));
-    try { await client.connect(); const result = await client.query('SELECT current_database() AS database, version() AS version'); return `连接成功：${result.rows[0].database} · ${result.rows[0].version.split(' on ')[0]}`; }
-    finally { await client.end(); }
-  }
-  async connect(): Promise<void> {
-    if (this.credentialError) throw new Error(this.credentialError);
+    const target = validateDatabaseConfig(config);
+    const client = new pg.Client(this.options(target));
     try {
-      const result = await this.getPool().query("SELECT to_regclass('public.ioser_workspace') AS workspace, to_regclass('public.ioser_results') AS results");
-      this.connected = true; this.initialized = Boolean(result.rows[0].workspace && result.rows[0].results); this.error = undefined;
-      if (!this.initialized) throw new Error('数据库尚未初始化，请在“项目设置 → 数据库配置”点击“执行 SQL”。');
-      const columns = await this.getPool().query("SELECT count(*)::int AS count FROM information_schema.columns WHERE table_schema='public' AND table_name IN ('ioser_test_cases','ioser_results') AND column_name='name'");
-      if (columns.rows[0].count !== 2) {
-        const client = await this.getPool().connect();
-        try { await client.query(fs.readFileSync(path.join(path.dirname(this.sqlPath), 'migrate-case-name.sql'), 'utf8')); }
-        catch (error: any) { await client.query('ROLLBACK'); throw new Error(`数据库需升级用例名称字段，请在“项目设置 → 数据库配置”点击“执行 SQL”。${error.message}`); }
-        finally { client.release(); }
+      await client.connect();
+      const { rows: [server] } = await client.query<{ database: string; version: string }>(
+        "SELECT current_database() AS database, current_setting('server_version') AS version");
+      const connection = `连接成功，数据库「${server.database}」存在 · PostgreSQL ${server.version}。`;
+      try {
+        const schema = await findWorkspaceSchema(client, false);
+        return `${connection}Schema「${schema.name}」${hasWorkspaceTables(schema) ? '已找到 Ioser 表。' : '缺少部分 Ioser 表。'}`;
+      } catch (error) {
+        if (error instanceof WorkspaceSchemaError) return connection + error.message;
+        throw error;
+      }
+    } catch (error) {
+      if (error instanceof pg.DatabaseError && error.code === '3D000') throw new Error(`数据库「${target.database}」不存在，请核对数据库名称。`);
+      throw error;
+    } finally { await client.end(); }
+  }
+  connect() { return this.openWorkspace(false); }
+  initialize() { return this.openWorkspace(true); }
+
+  private async openWorkspace(allowCreate: boolean): Promise<void> {
+    if (this.credentialError) throw new Error(this.credentialError);
+    const client = new pg.Client(this.options());
+    try {
+      await client.connect();
+      let schema = await findWorkspaceSchema(client, allowCreate);
+      if (await this.workspaceNeedsSetup(client, schema)) {
+        // Keep detection and any schema changes serialized across application clients.
+        await client.query('SELECT pg_advisory_lock(76123582)');
+        try {
+          schema = await findWorkspaceSchema(client, allowCreate);
+          if (await this.workspaceNeedsSetup(client, schema)) await this.prepareWorkspace(client, schema, allowCreate);
+        } finally { await client.query('SELECT pg_advisory_unlock(76123582)').catch(() => undefined); }
+      }
+      if (this.schema !== schema.name && this.pool) { await this.pool.end(); this.pool = undefined; }
+      this.schema = schema.name;
+      this.connected = true; this.initialized = true; this.error = undefined;
+    } catch (error: any) {
+      this.connected = false; this.initialized = false; this.error = error.message; throw error;
+    } finally { await client.end(); }
+  }
+  private async hasCaseNames(client: pg.ClientBase, schema: string) {
+    const { rows } = await client.query<{ count: number }>(`
+      SELECT count(*)::int AS count FROM pg_catalog.pg_attribute a
+      JOIN pg_catalog.pg_class c ON c.oid = a.attrelid JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = $1 AND c.relname IN ('ioser_test_cases', 'ioser_results') AND a.attname = 'name' AND NOT a.attisdropped`, [schema]);
+    return rows[0].count === 2;
+  }
+  private async hasDefaultWorkspace(client: pg.ClientBase, schema: string) {
+    const result = await client.query(`SELECT 1 FROM ${pg.escapeIdentifier(schema)}.ioser_workspace WHERE id='default'`);
+    return result.rows.length > 0;
+  }
+  private async workspaceNeedsSetup(client: pg.ClientBase, schema: WorkspaceSchema) {
+    return !hasWorkspaceTables(schema)
+      || !await this.hasCaseNames(client, schema.name) || !await this.hasDefaultWorkspace(client, schema.name);
+  }
+  private async prepareWorkspace(client: pg.ClientBase, schema: WorkspaceSchema, allowCreate: boolean) {
+    const missingTables = !hasWorkspaceTables(schema);
+    if (missingTables && !allowCreate) throw new Error(missingWorkspaceTables);
+    const migration = (name: string) => fs.readFileSync(path.join(path.dirname(this.sqlPath), name), 'utf8');
+    try {
+      await setWorkspaceSchema(client, schema.name);
+      if (missingTables) {
+        await client.query(fs.readFileSync(this.sqlPath, 'utf8'));
+      } else {
+        if (!await this.hasCaseNames(client, schema.name)) await client.query(migration('migrate-case-name.sql'));
+        if (!await this.hasDefaultWorkspace(client, schema.name)) await client.query("INSERT INTO ioser_workspace(id) VALUES ('default') ON CONFLICT DO NOTHING");
       }
     } catch (error: any) {
-      this.connected = false; this.error = error.message; throw error;
+      await client.query('ROLLBACK').catch(() => undefined);
+      if (error.code === '42501') throw new Error(`已连接 PostgreSQL，但当前账号无法在 schema ${schema.name} 初始化或升级 Ioser 表。请联系管理员授权，或由管理员执行初始化/升级 SQL。`);
+      throw error;
     }
-  }
-  async initialize() {
-    if (this.credentialError) throw new Error(this.credentialError);
-    await this.test(this.config);
-    await this.executeSql(fs.readFileSync(this.sqlPath, 'utf8'));
-    await this.connect();
   }
   async loadProject(): Promise<Project> {
     const client = await this.getPool().connect();
@@ -159,9 +261,10 @@ export class Database {
     const client = new pg.Client(this.options());
     try {
       await client.connect();
+      if (this.schema) await setWorkspaceSchema(client, this.schema);
       const raw: any = await client.query(sql);
       if ((Array.isArray(raw) ? raw : [raw]).some(result => ['INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'ALTER', 'DROP', 'CREATE'].includes(result.command))) {
-        const schema = (await client.query("SELECT to_regclass('public.ioser_workspace') AS workspace, to_regclass('public.ioser_test_cases') AS cases")).rows[0];
+        const schema = (await client.query("SELECT to_regclass('ioser_workspace') AS workspace, to_regclass('ioser_test_cases') AS cases")).rows[0];
         if (schema.workspace && schema.cases) await client.query("UPDATE ioser_workspace SET revision=revision+1,next_case_id=GREATEST(next_case_id,COALESCE((SELECT MAX(id)+1 FROM ioser_test_cases),1)),updated_at=now() WHERE id='default'");
       }
       return (Array.isArray(raw) ? raw : [raw]).map(result => ({ command: result.command, rowCount: result.rowCount ?? 0, columns: result.fields.map((f: any) => f.name), rows: JSON.parse(JSON.stringify(result.rows.slice(0, 200))), truncated: result.rows.length > 200 }));

@@ -1,5 +1,5 @@
 import sharp from 'sharp';
-import type { ModelConfig, VisualAnalysisResult, VisualIssue, VisualMeasurement as Measurement, VisualPixelInfo, VisualPixelRegion as PixelRegion, VisualRegion as Region } from '../shared/types';
+import type { ModelConfig, VisualAnalysisResult, VisualAlignment, VisualIssue, VisualMeasurement as Measurement, VisualPixelInfo, VisualPixelRegion as PixelRegion, VisualRegion as Region } from '../shared/types';
 import { figmaRequest } from './figma';
 import { ModelHttpError, modelRequest } from './models';
 import type { UiSnapshot } from './ios-ui';
@@ -18,6 +18,8 @@ const MAX_NODES = 600;
 const COLOR_THRESHOLD = 16;
 const SSIM_WINDOW = 7;
 const GRID_SIZE = 4;
+const MAX_ASPECT_DIFFERENCE = 1.02;
+const MAX_COMPARE_PIXELS = 2_100_000;
 
 type RawFigmaNode = {
   id: string; name?: string; type?: string; visible?: boolean;
@@ -68,8 +70,9 @@ export async function fetchDesignInfo(fileKey: string, nodeId: string, token: st
 
 type Rgb = { data: Buffer; width: number; height: number };
 const imageOptions = { limitInputPixels: 32 * 1024 * 1024 };
-async function readRgb(content: Buffer): Promise<Rgb> {
-  const { data, info } = await sharp(content, imageOptions).flatten({ background: '#ffffff' })
+type ImageArea = { left: number; top: number; width: number; height: number };
+async function readRgb(content: Buffer, area: ImageArea, width: number): Promise<Rgb> {
+  const { data, info } = await sharp(content, imageOptions).extract(area).resize({ width }).flatten({ background: '#ffffff' })
     .toColourspace('srgb').removeAlpha().raw().toBuffer({ resolveWithObject: true });
   return { data, width: info.width, height: info.height };
 }
@@ -117,78 +120,111 @@ function ssimOnOverlap(a: Rgb, b: Rgb, area: Region) {
   return clamp(total / ((w - SSIM_WINDOW + 1) * (h - SSIM_WINDOW + 1)), -1, 1);
 }
 
-export async function comparePixels(design: Buffer, screenshot: Buffer, info: DesignInfo): Promise<VisualPixelInfo & { image: Buffer }> {
-  const [d, s] = await Promise.all([readRgb(design), readRgb(screenshot)]);
-  const width = Math.max(d.width, s.width), height = Math.max(d.height, s.height);
-  if (width * height > 24_000_000) throw new Error('合并画布超过 2400 万像素，无法完成像素对比。');
-  const canvas = (src: Rgb) => {
-    const out = Buffer.alloc(width * height * 3, 255);
-    const row = Math.min(src.width, width) * 3;
-    for (let y = 0; y < Math.min(src.height, height); y++) src.data.copy(out, y * width * 3, y * src.width * 3, y * src.width * 3 + row);
-    return out;
+export async function comparePixels(design: Buffer, screenshot: Buffer, info: DesignInfo, options: { appBounds?: number[]; ineligibleReason?: string } = {}): Promise<VisualPixelInfo & { image?: Buffer }> {
+  const [d, s] = await Promise.all([sharp(design, imageOptions).metadata(), sharp(screenshot, imageOptions).metadata()]);
+  if (d.format !== 'png' || s.format !== 'png' || !d.width || !d.height || !s.width || !s.height) throw new Error('画板或设备截图不是有效 PNG。');
+  const designFrame = { left: 0, top: 0, width: d.width, height: d.height };
+  const screen = { left: 0, top: 0, width: s.width, height: s.height };
+  const [left, top, right, bottom] = options.appBounds || [];
+  const appArea = [left, top, right, bottom].every(Number.isInteger) && left >= 0 && top >= 0 && right <= s.width && bottom <= s.height && right > left && bottom > top
+    ? { left, top, width: right - left, height: bottom - top } : undefined;
+  const designAspect = d.width / d.height;
+  const matchesAspect = (area: ImageArea) => {
+    const aspectFactor = (area.width / area.height) / designAspect;
+    return aspectFactor >= 1 / MAX_ASPECT_DIFFERENCE && aspectFactor <= MAX_ASPECT_DIFFERENCE;
   };
-  const a = canvas(d), b = canvas(s);
-  const changed = new Uint8Array(width * height), valid = new Uint8Array(width * height);
-  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
-    const i = y * width + x, p = i * 3;
-    const inD = x < d.width && y < d.height, inS = x < s.width && y < s.height;
-    valid[i] = inD || inS ? 1 : 0;
-    if (!valid[i]) continue;
-    const delta = Math.max(Math.abs(a[p] - b[p]), Math.abs(a[p + 1] - b[p + 1]), Math.abs(a[p + 2] - b[p + 2]));
-    if (inD !== inS || delta > COLOR_THRESHOLD) changed[i] = 1;
+  const actualArea = matchesAspect(screen) ? screen : appArea && matchesAspect(appArea) ? appArea : undefined;
+  const dimensions = { designSize: `${d.width} × ${d.height}`, screenshotSize: `${s.width} × ${s.height}` };
+  const warnings: string[] = [];
+  if (options.ineligibleReason || !actualArea) {
+    warnings.push(options.ineligibleReason || '画板和设备画面宽高比差异超过 2%，也未检测到宽高比匹配的应用窗口。本次跳过像素差异率和 SSIM。');
+    return { ...dimensions, colorThreshold: COLOR_THRESHOLD,
+      comparedPixels: 0, diffPercent: null, ssim: null, regions: [], warnings,
+      alignment: { mode: 'unavailable', designArea: { x: 0, y: 0, width: 0, height: 0 }, screenshotArea: { x: 0, y: 0, width: 0, height: 0 }, designCoverage: 0, screenshotCoverage: 0 } };
   }
+  let designCrop = designFrame, screenshotCrop = actualArea;
+  if (actualArea === screen && appArea && appArea.width === screen.width && appArea.height < screen.height && appArea.height >= screen.height * 0.85) {
+    const top = Math.round(d.height * appArea.top / screen.height);
+    const bottom = Math.round(d.height * (appArea.top + appArea.height) / screen.height);
+    if (top < bottom) {
+      designCrop = { ...designFrame, top, height: bottom - top };
+      screenshotCrop = appArea;
+      warnings.push('两张图均排除了应用窗口外的上下边缘区域。');
+    }
+  }
+  const maxHeightRatio = Math.max(designCrop.height / designCrop.width, screenshotCrop.height / screenshotCrop.width);
+  const width = Math.max(1, Math.floor(Math.min(designCrop.width, screenshotCrop.width, Math.sqrt(MAX_COMPARE_PIXELS / maxHeightRatio))));
+  const [a, b] = await Promise.all([readRgb(design, designCrop, width), readRgb(screenshot, screenshotCrop, width)]);
+  const height = Math.min(a.height, b.height);
+  const changed = new Uint8Array(width * height);
+  for (let i = 0; i < changed.length; i++) {
+    const p = i * 3;
+    const delta = Math.max(Math.abs(a.data[p] - b.data[p]), Math.abs(a.data[p + 1] - b.data[p + 1]), Math.abs(a.data[p + 2] - b.data[p + 2]));
+    changed[i] = delta > COLOR_THRESHOLD ? 1 : 0;
+  }
+  if (actualArea !== screen) warnings.push('根据 WDA 可访问性树识别应用窗口。应用窗口外的系统栏或边缘区域不参与统计。');
+  if (a.height !== b.height) warnings.push('按宽度等比对齐。两张图底部未重叠的区域不参与统计。');
+  const designArea = { x: 0, y: pct(designCrop.top, d.height), width: 100, height: pct(designCrop.height * height / a.height, d.height) };
+  const screenshotArea = { x: pct(screenshotCrop.left, s.width), y: pct(screenshotCrop.top, s.height), width: pct(screenshotCrop.width, s.width), height: pct(screenshotCrop.height * height / b.height, s.height) };
+  const alignment: VisualAlignment = { mode: actualArea === screen ? 'screen' : 'app-window', designArea, screenshotArea,
+    designCoverage: designArea.height, screenshotCoverage: screenshotArea.width * screenshotArea.height / 100 };
   const box = (r: Region) => ({
     x: clamp(Math.floor(r.x), 0, width), y: clamp(Math.floor(r.y), 0, height),
     width: clamp(Math.ceil(r.x + r.width), 0, width) - clamp(Math.floor(r.x), 0, width),
     height: clamp(Math.ceil(r.y + r.height), 0, height) - clamp(Math.floor(r.y), 0, height)
   });
-  const stat = (area: Region) => {
+  const stat = (area: Region = { x: 0, y: 0, width, height }) => {
     let count = 0, diff = 0;
     for (let y = area.y; y < area.y + area.height; y++) for (let x = area.x; x < area.x + area.width; x++) {
-      const i = y * width + x; if (!valid[i]) continue; count++; if (changed[i]) diff++;
+      count++;
+      diff += changed[y * width + x];
     }
-    return { compared: count, diffPercent: count ? Math.round(diff / count * 10000) / 100 : null, ssim: ssimOnOverlap(d, s, area) };
+    const ssim = ssimOnOverlap(a, b, area);
+    return { compared: count, different: diff, diffPercent: count ? Math.round(diff / count * 10000) / 100 : null, ssim };
   };
   const regions: PixelRegion[] = [];
   const rootId = info.nodes[0]?.id;
+  const scaleX = width / (info.width || 1), scaleY = a.height * d.height / designCrop.height / (info.height || 1);
   let budget = width * height * 4;
   for (const node of info.nodes.slice(1)) {
     if (node.parentId !== rootId || node.width <= 0 || node.height <= 0) continue;
-    const scaleX = d.width / info.width, scaleY = d.height / info.height;
-    const area = { x: node.x * scaleX, y: node.y * scaleY, width: node.width * scaleX, height: node.height * scaleY };
+    const area = { x: node.x * scaleX, y: node.y * scaleY - designCrop.top * a.height / designCrop.height, width: node.width * scaleX, height: node.height * scaleY };
     const cropped = box(area);
     const size = cropped.width * cropped.height;
-    if (regions.length >= 60) break;
-    if (size > budget || size <= 0) continue;
+    if (regions.length >= 60 || size > budget || size <= 0) continue;
     budget -= size;
-    regions.push({ id: `node:${node.id}`, name: node.name, kind: 'component', x: area.x, y: area.y, width: area.width, height: area.height, ...stat(cropped) });
+    regions.push({ id: `node:${node.id}`, name: node.name, kind: 'component', ...cropped, ...stat(cropped) });
   }
   for (let row = 0; row < GRID_SIZE; row++) for (let column = 0; column < GRID_SIZE; column++) {
-    const area = { x: column * width / GRID_SIZE, y: row * height / GRID_SIZE, width: width / GRID_SIZE, height: height / GRID_SIZE };
-    regions.push({ id: `grid:${row}:${column}`, name: `第 ${row + 1} 行 · 第 ${column + 1} 列`, kind: 'grid', ...area, ...stat(box(area)) });
+    const x = Math.floor(column * width / GRID_SIZE), y = Math.floor(row * height / GRID_SIZE);
+    const area = { x, y, width: Math.floor((column + 1) * width / GRID_SIZE) - x, height: Math.floor((row + 1) * height / GRID_SIZE) - y };
+    if (area.width && area.height) regions.push({ id: `grid:${row}:${column}`, name: `第 ${row + 1} 行 · 第 ${column + 1} 列`, kind: 'grid', ...area, ...stat(area) });
   }
-  const warnings: string[] = [];
-  if (d.width !== s.width || d.height !== s.height) warnings.push('两张图片尺寸不同，按共同左上角对齐；未缩放，单侧缺失区域计入差异。');
-  const overall = stat({ x: 0, y: 0, width, height });
-  if (overall.ssim === null) warnings.push('重叠区域不足 7×7 像素，无法计算 SSIM。');
-
+  const overall = stat();
+  if (overall.ssim === null) warnings.push('可比区域太小，SSIM 不可计算。');
   const heat = Buffer.alloc(width * height * 3);
-  for (let i = 0; i < width * height; i++) {
+  for (let i = 0; i < changed.length; i++) {
     const p = i * 3;
     if (changed[i]) { heat[p] = 255; heat[p + 1] = 90; heat[p + 2] = 90; }
-    else { const v = Math.round(230 + (b[p] + b[p + 1] + b[p + 2]) / 30); heat[p] = heat[p + 1] = heat[p + 2] = clamp(v, 0, 255); }
+    else { const v = Math.round(230 + (b.data[p] + b.data[p + 1] + b.data[p + 2]) / 30); heat[p] = heat[p + 1] = heat[p + 2] = clamp(v, 0, 255); }
   }
   const image = await sharp(heat, { raw: { width, height, channels: 3 } }).png().toBuffer();
   return {
-    designSize: `${d.width} × ${d.height}`, screenshotSize: `${s.width} × ${s.height}`,
-    colorThreshold: COLOR_THRESHOLD, comparedPixels: overall.compared,
-    diffPercent: overall.diffPercent, ssim: overall.ssim,
-    regions, warnings, image
+    ...dimensions, alignment, colorThreshold: COLOR_THRESHOLD,
+    comparedPixels: overall.compared, diffPercent: overall.diffPercent,
+    ssim: overall.ssim, regions, warnings, image
   };
 }
 
 const normalizedText = (value: string) => value.replace(/\s+/g, ' ').trim();
-export function compareViews(design: DesignInfo, view: UiSnapshot) {
+function relativeRegion(region: Region, area?: Region) {
+  if (!area) return region;
+  if (region.x < area.x || region.y < area.y || region.x + region.width > area.x + area.width || region.y + region.height > area.y + area.height) return;
+  return { x: pct(region.x - area.x, area.width), y: pct(region.y - area.y, area.height),
+    width: pct(region.width, area.width), height: pct(region.height, area.height) };
+}
+
+export function compareViews(design: DesignInfo, view: UiSnapshot, alignment?: VisualAlignment) {
   const measurements: Measurement[] = [], issues: VisualIssue[] = [], warnings: string[] = [];
   const textNodes = design.nodes.filter(node => normalizedText(node.characters || ''));
   const viewNodes = view.nodes.map(node => ({ node, text: normalizedText(node.text || node.description) }));
@@ -213,12 +249,16 @@ export function compareViews(design: DesignInfo, view: UiSnapshot) {
       id: 0, category: 'content', severity: 'medium', title: '文字内容不一致', location, expected, actual: text,
       suggestion: '核对控件文案和动态内容。', designRegion, actualRegion, nodeId: node.id, metric: 'text', source: 'view'
     });
+    if (alignment?.mode === 'unavailable') continue;
+    const expectedGeometry = relativeRegion(designRegion, alignment?.designArea);
+    const actualGeometry = relativeRegion(actualRegion, alignment?.screenshotArea);
+    if (!expectedGeometry || !actualGeometry) continue;
     const geometry = { x: '横向位置', y: '纵向位置', width: '宽度', height: '高度' } as const;
     for (const metric of Object.keys(geometry) as (keyof typeof geometry)[]) {
-      const delta = Math.abs(designRegion[metric] - actualRegion[metric]);
+      const delta = Math.abs(expectedGeometry[metric] - actualGeometry[metric]);
       const passed = delta <= 5;
       const label = geometry[metric];
-      const expected = `${designRegion[metric].toFixed(1)}%`, actual = `${actualRegion[metric].toFixed(1)}%`;
+      const expected = `${expectedGeometry[metric].toFixed(1)}%`, actual = `${actualGeometry[metric].toFixed(1)}%`;
       measurements.push({ name: node.name, selector, property: label, expected, actual, delta: passed ? '' : `${delta.toFixed(1)} 个百分点`, passed });
       if (!passed) issues.push({
         id: 0, category: metric === 'x' || metric === 'y' ? 'alignment' : 'size', severity: delta > 15 ? 'medium' : 'low',
@@ -338,15 +378,17 @@ export async function compareWithModel(
 }
 
 export function mergeReport(
-  visual: { comparable: boolean; summary: string; issues: VisualIssue[]; warnings: string[] },
-  view: ReturnType<typeof compareViews>, pixel: VisualPixelInfo, modelName: string
+  visual: { comparable: boolean; summary: string; issues: VisualIssue[]; warnings: string[] } | undefined,
+  view: ReturnType<typeof compareViews>, pixel: VisualPixelInfo, modelName = ''
 ): VisualAnalysisResult {
-  const issues = [...visual.issues, ...(visual.comparable ? view.issues : [])].slice(0, 40).map((issue, index) => ({ ...issue, id: index + 1 }));
+  const issues = [...view.issues, ...(visual?.issues ?? [])].slice(0, 40).map((issue, index) => ({ ...issue, id: index + 1 }));
   const counts = { high: 0, medium: 0, low: 0 };
   for (const issue of issues) counts[issue.severity]++;
   return {
-    comparable: visual.comparable, summary: visual.summary, issues, warnings: [...visual.warnings, ...view.warnings], counts,
+    comparable: pixel.alignment?.mode !== 'unavailable' && (visual?.comparable ?? true),
+    summary: visual?.summary || (pixel.diffPercent === null ? '没有可用的像素统计，可查看原图和已匹配的控件。' : '已完成像素对比和控件实测。'),
+    issues, warnings: [...view.warnings, ...(visual?.warnings ?? [])], counts,
     scope: VISUAL_SCOPE, limitation: VISUAL_LIMITATION,
-    modelName, measurements: visual.comparable ? view.measurements : [], pixel
+    modelName, measurements: view.measurements, pixel
   };
 }

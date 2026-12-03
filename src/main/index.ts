@@ -4,12 +4,12 @@ import { atomicWrite } from './atomic-write';
 import { FigmaConfiguration } from './figma-config';
 import { figmaFrame, figmaPng } from './figma';
 import { VisualComparisons } from './visual-comparison';
-import type { UiSnapshot } from './ios-ui';
+import type { VisualSnapshot } from './visual-window';
 import { deployLocalService, localServiceUrl } from './local-services';
 import path from 'node:path';
 import { Store } from './store';
 import { Runner } from './runner';
-import { Database, defaultDatabaseConfig } from './database';
+import { Database, defaultDatabaseConfig, sameDatabaseTarget } from './database';
 import { PerformanceMonitor } from './performance';
 import { SecurityScanner } from './security';
 import { SecurityConfiguration } from './security-config';
@@ -155,10 +155,6 @@ async function deployMobSF() {
   });
 }
 
-function sameDatabaseTarget(one: DatabaseConfig, another: DatabaseConfig) {
-  return one.host === another.host && one.port === another.port && one.database === another.database && one.user === another.user;
-}
-
 function registerIpc() {
   handle('app-diff:state', () => appVersionDiff.state());
   handle('app-diff:pick', async input => {
@@ -262,7 +258,7 @@ function registerIpc() {
       checkApplicationChange(device.id);
       if (stabilityRunner.active || securityScanner.activeRuntimeDeviceId || !store.settings.model.model) throw new Error('测试环境已变化，请检查后重试。');
       const model = structuredClone(store.settings.model);
-      let view: UiSnapshot | undefined;
+      let view: VisualSnapshot | undefined;
       const run = runner.start([selectedCase], [device.id], 'single', snapshot => { view = snapshot; }, packageName);
       return { run, done: runner.completion!, stop: () => runner.active?.id === run.id ? runner.stop() : Promise.resolve(), model, view: () => view };
     }, packageName);
@@ -270,7 +266,7 @@ function registerIpc() {
   handle('visual:stop', id => visualComparisons.stop(id));
   handle('visual:image', (id, image) => visualComparisons.image(id, image));
   handle('visual:report', async id => {
-    const file = visualComparisons.reportFile(id);
+    const file = await visualComparisons.reportFile(id);
     const selected = await dialog.showSaveDialog(win, { title: '下载 UI 对比报告', defaultPath: `UI对比报告-${id.slice(0, 8)}.html`, filters: [{ name: 'HTML 报告', extensions: ['html'] }] });
     if (!selected.canceled && selected.filePath) await fs.promises.copyFile(file, selected.filePath);
   });
@@ -513,7 +509,7 @@ function registerIpc() {
   handle('database:save', async config => {
     checkDeployment('postgres');
     if (runner.active) throw new Error('请等待测试完成后再切换数据库。');
-    if (database.config.enabled && ['host', 'port', 'database', 'user'].some(key => config[key] !== (database.config as any)[key])) throw new Error('请先断开当前数据库，再保存其他数据库的连接信息。');
+    if (database.config.enabled && !sameDatabaseTarget(config, database.config)) throw new Error('请先断开当前数据库，再保存其他数据库的连接信息。');
     return database.save({ ...config, enabled: database.config.enabled });
   });
   handle('database:test', config => database.test(config));
@@ -540,9 +536,7 @@ function registerIpc() {
     checkDeployment('postgres');
     if (runner.active) throw new Error('请等待测试完成后再切换数据库。');
     await database.connect();
-    if (!database.config.enabled) store.atomic('local-workspace.json', JSON.stringify({ project: store.project, runs: store.runs }));
-    await database.save({ ...database.config, enabled: true }); await database.connect();
-    await refreshDatabase();
+    await refreshDatabase(true);
     void serviceConnections.refreshQuietly();
     return snapshot();
   });
@@ -577,14 +571,20 @@ function registerIpc() {
 }
 
 function snapshot() { return { project: store.project, settings: store.settings, runs: store.runs, prompt: store.prompt(), promptPath: store.promptPath, dataPath: store.dataPath, database: database.state(), credentialWarnings: store.credentialWarnings, modelMigration: store.modelMigration, serviceConnections: serviceConnections?.status }; }
-async function refreshDatabase() {
+async function refreshDatabase(activate = false) {
   for (const id of [...store.pendingRunIds]) {
     const run = store.runs.find(r => r.id === id);
     if (run) await database.persistRun(run);
     store.pendingRunIds = store.pendingRunIds.filter(item => item !== id); store.save();
   }
   const before = [...store.runs];
-  store.project = await database.loadProject(); store.runs = await database.loadRuns(); store.save();
+  const project = await database.loadProject();
+  const runs = await database.loadRuns();
+  if (activate && !database.config.enabled) {
+    store.atomic('local-workspace.json', JSON.stringify({ project: store.project, runs: store.runs }));
+    database.enable();
+  }
+  store.project = project; store.runs = runs; store.save();
   cleanOldReports(store.dataPath, before, store.runs);
 }
 async function ensureReports(run: import('../shared/types').Run) {

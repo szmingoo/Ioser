@@ -30,7 +30,15 @@ export interface VisualPixelRegion extends VisualRegion {
   id: string; name: string; kind: 'component' | 'grid';
   compared: number; diffPercent: number | null; ssim: number | null;
 }
+export interface VisualAlignment {
+  mode: 'screen' | 'app-window' | 'unavailable';
+  designArea: VisualRegion;
+  screenshotArea: VisualRegion;
+  designCoverage: number;
+  screenshotCoverage: number;
+}
 export interface VisualPixelInfo {
+  alignment?: VisualAlignment;
   designSize: string; screenshotSize: string; colorThreshold: number; comparedPixels: number;
   diffPercent: number | null; ssim: number | null; regions: VisualPixelRegion[]; warnings: string[];
 }
@@ -45,6 +53,7 @@ export interface VisualComparison {
   startedAt: string; finishedAt?: string; status: 'design' | 'running' | 'comparing' | 'completed' | 'failed' | 'stopped';
   runId?: string; caseStatus?: CaseResult['status']; caseError?: string;
   differencePercent?: number; designSize?: string; screenshotSize?: string; error?: string;
+  modelStatus?: 'pending' | 'completed' | 'failed' | 'skipped'; modelError?: string;
   result?: VisualAnalysisResult; reportReady?: boolean;
 }
 export interface FigmaCoverageProgress { total: number; covered: number; review: number; pending: number; unavailable: number }

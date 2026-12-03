@@ -7,7 +7,7 @@ import { writeReports, retainedRuns, cleanOldReports } from './reports';
 import { screenshot } from './ios';
 import { deviceWdaUrl } from './ios';
 import { WdaClient } from './wda';
-import type { UiSnapshot } from './ios-ui';
+import type { VisualSnapshot } from './visual-window';
 import type { Store } from './store';
 import type { Run, TestCase, Settings } from '../shared/types';
 
@@ -34,7 +34,7 @@ export class Runner {
     if (this.active.logs.length > 600) this.active.logs.splice(0, this.active.logs.length - 600);
     this.update();
   }
-  start(cases: TestCase[], deviceIds: string[], kind: 'single' | 'batch', onView?: (view: UiSnapshot) => void, packageName = this.store.settings.packageName): Run {
+  start(cases: TestCase[], deviceIds: string[], kind: 'single' | 'batch', onView?: (view: VisualSnapshot) => void, packageName = this.store.settings.packageName): Run {
     if (this.active) throw new Error('已有测试正在执行，请先停止或等待完成。');
     const run: Run = { id: randomUUID(), kind, startedAt: new Date().toISOString(), deviceIds, status: 'running', results: deviceIds.flatMap(deviceId => cases.map(c => ({ ...c, deviceId, status: 'pending' as const }))), logs: [] };
     this.active = run; this.cancelled = false;
@@ -46,7 +46,7 @@ export class Runner {
     }).then(() => this.finish(run)).finally(() => { this.active = undefined; });
     return run;
   }
-  private async execute(cases: TestCase[], settings: Settings, onView?: (view: UiSnapshot) => void) {
+  private async execute(cases: TestCase[], settings: Settings, onView?: (view: VisualSnapshot) => void) {
     const run = this.active!;
     const queue = [...run.deviceIds];
     await Promise.all(Array.from({ length: Math.min(settings.maxConcurrency, queue.length) }, async () => {
@@ -69,7 +69,7 @@ export class Runner {
     if (!this.update(true)) { this.store.runs = before; return; }
     try { cleanOldReports(this.store.dataPath, before, this.store.runs); } catch { /* An open report can be removed during later cleanup. */ }
   }
-  private async executeDevice(run: Run, cases: TestCase[], deviceId: string, settings: Settings, onView?: (view: UiSnapshot) => void) {
+  private async executeDevice(run: Run, cases: TestCase[], deviceId: string, settings: Settings, onView?: (view: VisualSnapshot) => void) {
     const reportDir = path.join(this.store.dataPath, 'reports', run.id, createHash('sha256').update(deviceId).digest('hex').slice(0, 16));
     fs.mkdirSync(reportDir, { recursive: true });
     for (const testCase of cases) {

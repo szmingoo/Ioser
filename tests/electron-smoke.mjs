@@ -205,6 +205,7 @@ try {
   fs.writeFileSync(path.join(visualFolder, 'comparison.json'), JSON.stringify({
     id: visualId, figmaUrl: 'https://www.figma.com/design/FixtureKey?node-id=1-2', caseId: 1, caseName: '对比报告用例',
     deviceLabel: 'iPhone fixture', status: 'completed', startedAt: new Date().toISOString(), reportReady: true,
+    designSize: '100 × 200', screenshotSize: '100 × 200',
     result: {
       comparable: true, summary: '页面背景有差异', warnings: [], counts: { high: 0, medium: 1, low: 0 }, modelName: 'fixture-vision', limitation: '基于 iOS 无障碍树和截图',
       issues: [{ id: 1, title: '背景颜色不同', severity: 'medium', category: 'color', source: 'visual' }],
@@ -244,7 +245,7 @@ try {
   await page.getByText('0.9500', { exact: true }).waitFor();
   const visualExport = path.join(directory, 'visual-export.html');
   await app.evaluate(({ dialog }, filePath) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath }); }, visualExport);
-  const downloadReport = page.getByRole('button', { name: '下载报告', exact: true });
+  const downloadReport = page.getByRole('region', { name: '对比详情' }).getByRole('button', { name: '下载报告', exact: true });
   await downloadReport.click();
   await downloadReport.and(page.locator(':enabled')).waitFor();
   assert.equal(await fs.promises.readFile(visualExport, 'utf8'), visualHtml);
