@@ -36,12 +36,12 @@ export function SecurityRuntimeForm({ devices, devicesBusy, refreshDevices, disa
   }, [deviceId, revision]);
 
   const canStart = configured && !otherRunning && !disabled && packageName && !rules.scriptBusy && validStabilityForm(options, true);
-  return <form className="zap-form" onSubmit={event => {
+  return <form className="security-runtime-form" onSubmit={event => {
     event.preventDefault();
     if (canStart) void onStart({ deviceId, packageName, options });
   }}>
     <fieldset disabled={disabled}>
-      <div className="zap-device-fields">
+      <div className="security-runtime-device-fields">
         <label className="field">iOS Simulator<select aria-label="iOS Simulator" required value={deviceId} onChange={event => { setInstance(event.target.value); setName(''); }}>
           <option value="">{connected.length ? '选择已连接 WDA 的模拟器' : '没有已连接 WDA 的模拟器'}</option>
           {connected.map(device => <option key={device.id} value={device.id}>{device.label} · {device.id}</option>)}

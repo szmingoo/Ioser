@@ -73,7 +73,7 @@ export type RegressionInput =
   | { type: 'key'; key: 'home' | 'enter' | 'delete' };
 
 export interface RegressionApi {
-  minioState(): Promise<MinioState>;
+  minioState(includeSecret?: boolean): Promise<MinioState>;
   minioSave(config: MinioConfig): Promise<MinioState>;
   minioTest(config: MinioConfig): Promise<void>;
   minioDeploy(): Promise<MinioState>;

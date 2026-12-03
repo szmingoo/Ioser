@@ -29,7 +29,6 @@ const { deployLocalService } = await import(pathToFileURL(bundle).href);
 const definitions = {
   postgres: { project: 'ioser', volume: 'ioser-postgres16-data', destination: '/var/lib/postgresql/data', port: '15432', target: '5432', variable: 'IOSER_DB_PASSWORD', env: 'POSTGRES_PASSWORD' },
   mobsf: { project: 'ioser-security', volume: 'ioser-security_ioser-mobsf-data', destination: '/home/mobsf/.MobSF', port: '18001', target: '8000', variable: 'IOSER_MOBSF_API_KEY', env: 'MOBSF_API_KEY' },
-  zap: { project: 'ioser-zap', volume: 'ioser-zap_ioser-zap-data', destination: '/home/zap/.ZAP', port: '18082', target: '18082', variable: 'IOSER_ZAP_API_KEY' }
 };
 const missing = resource => Object.assign(new Error(`Missing ${resource}`), { stderr: `no such ${resource}` });
 
@@ -112,21 +111,10 @@ test('each local service copies its compose resources and saves only the validat
   }
 });
 
-test('reuse probes an older ZAP container despite its wrong health port and prefers the container key', async () => {
-  const docker = fixture('zap', { existing: true, health: 'unhealthy' });
-  globalThis.ioserTestDocker = docker.command;
-  const candidates = [];
-  const key = await deployLocalService('zap', { directory: path.join(root, 'reuse'), resources: process.cwd(), savedSecret: 'stale-key', probe: async candidate => { candidates.push(candidate); } });
-  assert.equal(key, docker.secret);
-  assert.deepEqual(candidates, [docker.secret]);
-  assert(docker.calls.some(args => args.includes('start')));
-  assert(!docker.calls.some(args => args.includes('up')));
-});
-
 test('remote Docker and containers exposed beyond loopback are rejected before mutation', async () => {
-  for (const docker of [fixture('zap', { host: 'ssh://example.invalid' }), fixture('zap', { existing: true, binding: '0.0.0.0' })]) {
+  for (const docker of [fixture('mobsf', { host: 'ssh://example.invalid' }), fixture('mobsf', { existing: true, binding: '0.0.0.0' })]) {
     globalThis.ioserTestDocker = docker.command;
-    await assert.rejects(deployLocalService('zap', { directory: path.join(root, 'reject'), resources: process.cwd(), probe: async () => assert.fail('unexpected probe') }), /远程服务|项目、端口或数据卷/);
+    await assert.rejects(deployLocalService('mobsf', { directory: path.join(root, 'reject'), resources: process.cwd(), probe: async () => assert.fail('unexpected probe') }), /远程服务|项目、端口或数据卷/);
     assert(!docker.calls.some(args => args.includes('up') || args.includes('start')));
   }
 });

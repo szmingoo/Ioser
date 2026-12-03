@@ -19,8 +19,7 @@
     "pack:arm64": "node scripts/pack-mac.mjs arm64",
     "pack:x64": "node scripts/pack-mac.mjs x64",
     "setup:security": "sh scripts/setup-mobsf.sh",
-    "test:security": "node tests/security-smoke.mjs",
-    "setup:zap": "sh scripts/setup-zap.sh"
+    "test:security": "node tests/security-smoke.mjs"
   },
   "dependencies": {
     "@midscene/ios": "1.18.2",
@@ -124,18 +123,6 @@
       {
         "from": "docker-compose.minio.yml",
         "to": "security-service/docker-compose.minio.yml"
-      },
-      {
-        "from": "docker-compose.zap.yml",
-        "to": "security-service/docker-compose.zap.yml"
-      },
-      {
-        "from": "scripts/setup-zap.sh",
-        "to": "security-service/scripts/setup-zap.sh"
-      },
-      {
-        "from": "docs/zap-setup.html",
-        "to": "security-service/zap-setup.html"
       }
     ],
     "asarUnpack": [

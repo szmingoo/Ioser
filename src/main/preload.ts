@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { Api } from '../shared/types';
 const api: Api = {
-  minioState: () => ipcRenderer.invoke('minio:state'),
+  minioState: includeSecret => ipcRenderer.invoke('minio:state', includeSecret),
   minioSave: config => ipcRenderer.invoke('minio:save', config),
   minioTest: config => ipcRenderer.invoke('minio:test', config),
   minioDeploy: () => ipcRenderer.invoke('minio:deploy'),
@@ -64,12 +64,6 @@ const api: Api = {
   securityTest: config => ipcRenderer.invoke('security:test', config),
   securityDeploy: () => ipcRenderer.invoke('security:deploy'),
   securitySetupHelp: () => ipcRenderer.invoke('security:setup-help'),
-  zapSaveConfig: config => ipcRenderer.invoke('zap:config', config),
-  zapTest: config => ipcRenderer.invoke('zap:test', config),
-  zapDeploy: () => ipcRenderer.invoke('zap:deploy'),
-  zapSetupHelp: () => ipcRenderer.invoke('zap:setup-help'),
-  zapImportReport: () => ipcRenderer.invoke('zap:import-report'),
-  zapStart: input => ipcRenderer.invoke('zap:start', input),
   securityChooseApp: () => ipcRenderer.invoke('security:choose-app'),
   securityStart: appId => ipcRenderer.invoke('security:start', appId),
   securityStartCombined: input => ipcRenderer.invoke('security:start-combined', input),

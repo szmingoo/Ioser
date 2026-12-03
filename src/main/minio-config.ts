@@ -47,8 +47,8 @@ export class MinioConfiguration {
     }
   }
 
-  state(): MinioState {
-    return { config: { ...this.config, secretKey: '' }, hasSecret: !!this.config.secretKey, warning: this.warning };
+  state(includeSecret = false): MinioState {
+    return { config: { ...this.config, secretKey: includeSecret ? this.config.secretKey : '' }, hasSecret: !!this.config.secretKey, warning: this.warning };
   }
 
   current() { return { ...this.config }; }

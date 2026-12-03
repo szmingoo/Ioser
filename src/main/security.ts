@@ -1,7 +1,7 @@
 import fs, { openAsBlob } from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import type { Device, SecurityApp, SecurityConfig, SecurityFinding, SecurityScan, SecurityScanDetail, SecuritySeverity, StabilitySummary, ZapScanInput } from '../shared/types';
+import type { Device, SecurityApp, SecurityConfig, SecurityFinding, SecurityScan, SecurityScanDetail, SecuritySeverity, StabilitySummary } from '../shared/types';
 
 const validId = (id: string) => typeof id === 'string' && /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(id);
 const counts = (): SecurityScan['counts'] => ({ high: 0, warning: 0, info: 0, secure: 0, unknown: 0 });
@@ -9,9 +9,6 @@ const escape = (value: unknown) => String(value ?? '').replace(/[&<>"']/g, char 
 export { securityFindings, securitySeverityLabels } from './security-findings';
 import { securityFindings, securitySeverityLabels, securityText as text } from './security-findings';
 import { inspectSecurityApp, prepareSecurityApp, removeSecurityInput, securityScopeNotes } from './security-app';
-import { parseZapReport } from './zap-report';
-import { allowsCredentials, checkZapEndpoint, zapTarget } from './zap-dynamic';
-import { validateZapConfig } from './zap-client';
 import { atomicWrite } from './atomic-write';
 
 export function validateSecurityConfig(input: SecurityConfig, requireKey = true): SecurityConfig {
@@ -33,50 +30,27 @@ type RuntimeStages = {
 type Options = { fetch?: typeof fetch; requestTimeout?: number; scanTimeout?: number; pollMs?: number; inspect?: typeof inspectSecurityApp; prepare?: typeof prepareSecurityApp };
 export class SecurityScanner {
   private directory: string;
-  private legacyZapDirectory: string;
   private records = new Map<string, SecurityScan>();
   private selected?: SecurityApp & { file: string };
   private current?: Active;
   private fetcher: typeof fetch;
   constructor(dataPath: string, private notify: (record: SecurityScanDetail) => void, private options: Options = {}) {
     this.directory = path.join(dataPath, 'security', 'scans'); fs.mkdirSync(this.directory, { recursive: true });
-    this.legacyZapDirectory = path.join(dataPath, 'security', 'zap-scans');
     this.fetcher = options.fetch || fetch;
     for (const name of fs.readdirSync(this.directory)) {
       if (!validId(name)) continue;
       try {
-        const record: SecurityScan = JSON.parse(fs.readFileSync(path.join(this.directory, name, 'session.json'), 'utf8'));
-        if (record.id !== name) continue;
+        const record: SecurityScan & { engine?: string; zapReport?: unknown; zapTarget?: unknown } = JSON.parse(fs.readFileSync(path.join(this.directory, name, 'session.json'), 'utf8'));
+        // Leave records from the retired scanner on disk for direct access.
+        if (record.id !== name || record.engine === 'zap' || record.zapReport || record.zapTarget) continue;
         if (record.status === 'running') {
           record.status = 'interrupted'; record.finishedAt = new Date().toISOString();
-          record.error = record.zapTarget ? '程序退出，本次接口检查已中断。'
-            : record.phase === 'exploring' ? '程序退出，本次运行检查已中断。' : '上次扫描等待因程序退出而中断，MobSF 服务端可能仍在分析。';
+          record.error = record.phase === 'exploring' ? '程序退出，本次运行检查已中断。' : '上次扫描等待因程序退出而中断，MobSF 服务端可能仍在分析。';
           record.phase = 'finished';
           if (record.runtime?.result && ['starting', 'running', 'stopping'].includes(record.runtime.result.status)) record.runtime.result.status = 'interrupted';
         }
         this.records.set(name, record); this.save(record); removeSecurityInput(path.join(this.directory, name));
       } catch { /* Preserve valid history even if a different record is damaged. */ }
-    }
-    this.loadLegacyZapHistory();
-  }
-  private loadLegacyZapHistory() {
-    if (!fs.existsSync(this.legacyZapDirectory)) return;
-    for (const id of fs.readdirSync(this.legacyZapDirectory)) {
-      if (!validId(id) || this.records.has(id)) continue;
-      const folder = path.join(this.legacyZapDirectory, id);
-      try {
-        const record: SecurityScan = JSON.parse(fs.readFileSync(path.join(folder, 'session.json'), 'utf8'));
-        if (record.id !== id || record.engine !== 'zap' || typeof record.startedAt !== 'string') continue;
-        if (record.status === 'running') {
-          record.status = 'interrupted';
-          record.phase = 'finished';
-          record.error = '旧版扫描记录已归档。';
-        }
-        if (fs.existsSync(path.join(folder, 'proxy.json'))) {
-          record.reportWarning = [record.reportWarning, '旧版会话留有系统代理恢复记录，请在 macOS 网络设置中核对代理。'].filter(Boolean).join('\n');
-        }
-        this.records.set(id, record);
-      } catch { /* An unreadable legacy record must not hide other reports. */ }
     }
   }
   get active() { return Boolean(this.current); }
@@ -101,59 +75,6 @@ export class SecurityScanner {
     const findings: SecurityFinding[] = fs.existsSync(path.join(folder, 'findings.json')) ? JSON.parse(fs.readFileSync(path.join(folder, 'findings.json'), 'utf8')) : [];
     const logs = fs.existsSync(path.join(folder, 'execution.log')) ? this.tail(path.join(folder, 'execution.log')) : [];
     return { ...structuredClone(record), findings, logs };
-  }
-  async importZapReport(file: string): Promise<SecurityScanDetail> {
-    if (this.active) throw new Error('请等待 MobSF 扫描结束后导入 ZAP 报告。');
-    if (!/\.json$/i.test(file)) throw new Error('请选择 ZAP 导出的 JSON 报告。');
-    const maxSize = 20 * 1024 * 1024;
-    const invalidSize = '请选择非空且不超过 20 MB 的 ZAP JSON 报告。';
-    if (!(await fs.promises.stat(file)).isFile()) throw new Error(invalidSize);
-    const input = await fs.promises.open(file, 'r');
-    let bytes: Buffer;
-    try {
-      const stat = await input.stat();
-      if (!stat.isFile() || stat.size < 1 || stat.size > maxSize) throw new Error(invalidSize);
-      const buffer = Buffer.allocUnsafe(stat.size + 1);
-      let length = 0;
-      while (length < buffer.length) {
-        const { bytesRead } = await input.read(buffer, length, buffer.length - length, null);
-        if (!bytesRead) break;
-        length += bytesRead;
-      }
-      if (length !== stat.size) throw new Error('报告文件在读取时发生变化，请重新选择。');
-      bytes = buffer.subarray(0, length);
-    } finally { await input.close(); }
-
-    let json: string;
-    try { json = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
-    catch { throw new Error('ZAP 报告必须使用 UTF-8 编码。'); }
-    const { metadata, findings } = parseZapReport(json);
-    if (this.active) throw new Error('请等待 MobSF 扫描结束后导入 ZAP 报告。');
-
-    const now = new Date().toISOString();
-    const record: SecurityScan = {
-      id: randomUUID(), fileName: path.basename(file).slice(0, 200), size: bytes.length,
-      startedAt: now, finishedAt: now, status: 'completed', phase: 'finished',
-      serviceUrl: '', counts: { ...counts(), low: 0 }, findingCount: findings.length,
-      reportReady: true, pdfReady: false, zapReport: metadata
-    };
-    for (const { severity } of findings) record.counts[severity] = (record.counts[severity] ?? 0) + 1;
-    const folder = path.join(this.directory, record.id);
-    fs.mkdirSync(folder, { mode: 0o700 });
-    try {
-      fs.writeFileSync(path.join(folder, 'findings.json'), JSON.stringify(findings));
-      fs.writeFileSync(path.join(folder, 'report.json'), JSON.stringify({ source: 'zap', ...metadata, importedAt: now, findings }, null, 2));
-      fs.writeFileSync(path.join(folder, 'report.html'), this.html(record, findings));
-      this.save(record);
-    } catch (error) {
-      for (const name of ['findings.json', 'report.json', 'report.html', 'session.json.tmp']) {
-        try { fs.unlinkSync(path.join(folder, name)); } catch { /* May not have been written. */ }
-      }
-      try { fs.rmdirSync(folder); } catch { /* Leave unfamiliar files untouched. */ }
-      throw error;
-    }
-    this.records.set(record.id, record);
-    return { ...structuredClone(record), findings, logs: [] };
   }
   async test(input: SecurityConfig) {
     const config = validateSecurityConfig(input);
@@ -256,45 +177,6 @@ export class SecurityScanner {
     return this.read(record.id);
   }
   async cancel(id: string) { this.record(id); const active = this.current; if (active?.record.id === id) { active.controller.abort(); await active.done; } return this.read(id); }
-  startZap(input: ZapScanInput, connection: SecurityConfig, device: Device) {
-    if (this.current) throw new Error('已有安全扫描正在进行。');
-    const target = zapTarget(input), config = validateZapConfig(connection);
-    if (target.headers.length && !allowsCredentials(new URL(config.baseUrl))) throw new Error('传递鉴权 Header 时，ZAP 服务须使用 HTTPS 或本机回环地址。');
-    const endpoint = target.url.origin + target.url.pathname;
-    const record: SecurityScan = {
-      id: randomUUID(), fileName: endpoint, size: 0, startedAt: new Date().toISOString(), status: 'running',
-      phase: 'scanning', packageName: input.packageName, serviceUrl: config.baseUrl, counts: counts(),
-      findingCount: 0, reportReady: false, pdfReady: false, zapTarget: { deviceId: device.id, deviceLabel: device.label, endpoint }
-    };
-    const folder = path.join(this.directory, record.id);
-    fs.mkdirSync(folder);
-    this.records.set(record.id, record);
-    const active: Active = { record, controller: new AbortController(), polling: false, seen: new Set(), config };
-    this.current = active;
-    const signal = active.controller.signal;
-    this.publish(active);
-    active.done = checkZapEndpoint(config, target, signal, line => {
-      this.log(active, line); this.publish(active);
-    }, this.fetcher).then(findings => {
-      signal.throwIfAborted();
-      for (const item of findings) record.counts[item.severity] = (record.counts[item.severity] || 0) + 1;
-      record.findingCount = findings.length;
-      atomicWrite(path.join(folder, 'findings.json'), JSON.stringify(findings));
-      atomicWrite(path.join(folder, 'report.json'), JSON.stringify({ source: 'zap', checks: ['HEAD', 'OPTIONS'], ...record.zapTarget, packageName: record.packageName, findings }, null, 2));
-      atomicWrite(path.join(folder, 'report.html'), this.html(record, findings));
-      record.reportReady = true;
-      record.status = 'completed';
-    }).catch(error => {
-      record.status = signal.aborted ? 'cancelled' : 'failed';
-      record.error = signal.aborted ? '已停止后续接口检查。' : this.clean(active, error.message || String(error));
-      this.log(active, record.error);
-    }).finally(() => {
-      record.phase = 'finished'; record.finishedAt = new Date().toISOString();
-      if (this.current === active) this.current = undefined;
-      this.publish(active);
-    });
-    return this.read(record.id);
-  }
   async close() { const active = this.current; active?.controller.abort(); await active?.done; }
   report(id: string, format: 'html' | 'json' | 'pdf') {
     const record = this.record(id);
@@ -415,7 +297,7 @@ export class SecurityScanner {
     }
   }
   private record(id: string) { const record = this.records.get(id); if (!validId(id) || !record) throw new Error('安全扫描记录不存在。'); return record; }
-  private folder(id: string) { return path.join(this.record(id).engine === 'zap' ? this.legacyZapDirectory : this.directory, id); }
+  private folder(id: string) { return path.join(this.directory, id); }
   private tail(file: string) {
     const fd = fs.openSync(file, 'r');
     try {
@@ -429,15 +311,6 @@ export class SecurityScanner {
   private save(record: SecurityScan) { atomicWrite(path.join(this.directory, record.id, 'session.json'), JSON.stringify(record)); }
   private publish(active: Active) { this.save(active.record); this.notify(this.read(active.record.id)); }
   private html(record: SecurityScan, findings: SecurityFinding[]) {
-    if (record.zapReport || record.zapTarget) {
-      const title = record.zapReport ? 'ZAP 导入报告' : 'ZAP 接口检查报告';
-      const label = (severity: SecuritySeverity) => severity === 'warning' ? '中风险' : securitySeverityLabels[severity];
-      const totals = Object.entries(record.counts).filter(([level]) => level !== 'secure').map(([level, count]) => `${label(level as SecuritySeverity)} ${count}`).join(' · ');
-      const rows = findings.map(item => `<article><h2>${escape(label(item.severity))} · ${escape(item.title)}</h2><pre>${escape(item.description)}</pre><pre>${escape(item.evidence.join('\n'))}</pre><pre>${escape(item.references.join('\n'))}</pre></article>`).join('');
-      const scope = record.zapTarget ? `${record.packageName} · ${record.zapTarget.deviceLabel} · HEAD / OPTIONS` : `${record.zapReport!.siteCount} 个站点`;
-      const generated = record.zapReport?.generatedAt;
-      return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>${title}</title><style>body{font:14px/1.8 -apple-system,sans-serif;max-width:1080px;margin:40px auto;padding:20px;color:#44384d}h1{color:#7354d8}article{border:1px solid #e9e0f2;padding:18px;margin:15px 0;border-radius:8px}pre{white-space:pre-wrap;overflow-wrap:anywhere}h2{font-size:16px}</style><h1>${title}</h1><p>${escape(record.fileName)} · ${escape(scope)}</p>${generated ? `<p>原报告生成时间：${escape(generated)}</p>` : ''}<p>${totals}</p>${rows || '<p>这份 ZAP 报告没有告警。</p>'}</html>`;
-    }
     const rows = findings.map(item => `<article><h3>${escape(securitySeverityLabels[item.severity])} · ${escape(item.title)}</h3><p>${escape(item.category)}</p><pre>${escape(item.description)}</pre><pre>${escape(item.evidence.join('\n'))}</pre><pre>${escape(item.references.join('\n'))}</pre></article>`).join('');
     return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>Simulator .app 安全扫描报告</title><style>body{font:14px/1.8 'Microsoft YaHei',sans-serif;max-width:1080px;margin:40px auto;padding:20px;color:#44384d}h1{color:#7354d8}article{border:1px solid #e9e0f2;padding:18px;margin:15px 0;border-radius:8px}pre{white-space:pre-wrap;overflow-wrap:anywhere}h3{margin:0}p{color:#80698e}</style><h1>Simulator .app 安全扫描报告</h1><p>${escape(record.fileName)} · ${escape(record.packageName)} · ${escape(record.versionName)}</p><p>分析归档 MD5：${escape(record.hash)} · 开始时间：${escape(record.startedAt)}</p><p>以下为 MobSF 静态分析发现项。敏感权限、特征匹配与疑似密钥需结合业务确认；完整原始结果保存在 JSON 和 MobSF PDF 报告中。</p><p>${Object.entries(record.counts).map(([key, count]) => `${securitySeverityLabels[key as SecuritySeverity]} ${count}`).join(' · ')}</p>${(record.scopeNotes || []).map(note => `<p>${escape(note)}</p>`).join('')}${rows || '<p>本次没有归类到发现项，请结合完整报告核对扫描范围。</p>'}</html>`;
   }

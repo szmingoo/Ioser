@@ -34,31 +34,6 @@ const options = overrides => ({
   pollMs: 10, ...overrides
 });
 const until = async check => { const deadline = Date.now() + 6000; while (!check()) { if (Date.now() > deadline) throw new Error('Security test timed out'); await new Promise(resolve => setTimeout(resolve, 10)); } };
-test('ZAP checks only the selected endpoint and keeps authentication and query out of local evidence', async () => {
-  const data = fs.mkdtempSync(path.join(root, 'zap-'));
-  const device = { id: '8818a1aa-1234-4567-abcd-0123456789ab', state: 'device', label: 'iOS Fixture' };
-  const calls = [];
-  const scanner = new SecurityScanner(data, () => {}, { fetch: async (url, request) => {
-    assert.equal(url, 'http://127.0.0.1:18082/JSON/core/action/sendRequest/');
-    assert.equal(request.body.get('followRedirects'), 'false');
-    const raw = request.body.get('request');
-    assert.match(raw, /Authorization: Basic secret-auth-fixture/);
-    const method = raw.split(' ')[0]; calls.push(method);
-    return Response.json({ sendRequest: [{ responseHeader: method === 'HEAD' ? 'HTTP/1.1 200 OK\r\nX-Content-Type-Options: nosniff\r\n' : 'HTTP/1.1 204 No Content\r\nAllow: HEAD, OPTIONS\r\n' }] });
-  } });
-  const target = { deviceId: device.id, packageName: 'com.example.fixture', targetUrl: 'https://example.invalid/status?token=fixture-secret-query', headers: [{ key: 'Authorization', value: 'Basic secret-auth-fixture' }] };
-  const config = { baseUrl: 'http://127.0.0.1:18082', apiKey: 'service-fixture-key' };
-  assert.throws(() => scanner.startZap({ ...target, targetUrl: 'http://example.invalid/status' }, config, device), /HTTPS/);
-  const { id } = scanner.startZap(target, config, device);
-  await until(() => !scanner.active);
-  assert.deepEqual(calls, ['HEAD', 'OPTIONS']);
-  const result = scanner.read(id);
-  assert.equal(result.status, 'completed', result.error);
-  assert.equal(result.zapTarget.endpoint, 'https://example.invalid/status');
-  assert.equal(result.findings[0].id, 'hsts');
-  assert.deepEqual(new SecurityScanner(data, () => {}).read(id), result);
-  for (const format of ['html', 'json']) assert.doesNotMatch(fs.readFileSync(scanner.report(id, format), 'utf8'), /secret-auth-fixture|fixture-secret-query|service-fixture-key/);
-});
 async function fixture(mode = 'normal') {
   let complete = false, taskPolls = 0;
   const calls = [], server = http.createServer(async (request, response) => {
@@ -274,65 +249,25 @@ test('snapshot copies original data, rejects external links and cycles, honors c
   const cleanup = path.join(root, 'cleanup'); fs.mkdirSync(path.join(cleanup, 'input'), { recursive: true }); fs.writeFileSync(path.join(cleanup, 'keep'), 'keep'); removeSecurityInput(cleanup); assert(fs.existsSync(path.join(cleanup, 'keep')));
 });
 
-test('ZAP JSON imports offline, preserves risk levels and history, and omits raw requests from the summary', async () => {
-  const location = path.join(root, 'zap-import');
-  const scanner = new SecurityScanner(location, () => {}, { fetch: () => { throw new Error('Import must not use the network'); } });
-  const file = path.join(root, 'zap-report.json');
-  fs.writeFileSync(file, '\uFEFF' + JSON.stringify({
-    '@version': '2.17.0', created: '2026-11-27T02:04:21Z',
-    site: [{ '@name': 'https://example.invalid', alerts: [
-      { alert: 'Missing security header', riskcode: '1', confidence: '2', desc: '<p>First paragraph.</p><p>Second paragraph.</p>', solution: 'Set the expected response header. See https://example.invalid/help?secret=ignore-this', pluginid: '10038', cweid: '693',
-        instances: [{ uri: '/profile?key=ignore-this#private-fragment', method: 'GET', param: 'key', requestHeader: 'raw-request-secret', attack: 'raw-probe-data', evidence: 'raw-evidence-value' }] },
-      { name: 'Informational finding', riskcode: 0 }, { alert: 'Unrecognized severity', riskcode: '__proto__' }
-    ] }, { '@name': 'https://other.invalid', alerts: [] }]
-  }));
-  const imported = await scanner.importZapReport(file);
-  assert.deepEqual(imported.zapReport, { siteCount: 2, generatedAt: '2026-11-27T02:04:21Z', version: '2.17.0' });
-  assert.equal(imported.findingCount, 3);
-  assert.equal(imported.counts.low, 1);
-  assert.equal(imported.counts.info, 1);
-  assert.equal(imported.counts.unknown, 1);
-  assert.match(imported.findings[0].description, /First paragraph\.\nSecond paragraph\./);
-  assert.match(imported.findings[0].description, /Set the expected response header/);
-  assert.ok(imported.findings[0].evidence.includes('GET https://example.invalid/profile · 参数 key'));
-  assert.deepEqual(imported.findings[0].references, ['ZAP 规则 10038', 'CWE-693']);
-  for (const format of ['html', 'json']) {
-    const report = fs.readFileSync(scanner.report(imported.id, format), 'utf8');
-    assert.doesNotMatch(report, /raw-request-secret|raw-probe-data|raw-evidence-value|ignore-this|private-fragment/);
-    assert.match(report, /Missing security header/);
-  }
-  assert.throws(() => scanner.report(imported.id, 'pdf'), /暂不可用/);
-  fs.rmSync(file);
-  const reopened = new SecurityScanner(location, () => {});
-  assert.deepEqual(reopened.read(imported.id), imported);
-});
-
-test('ZAP import accepts a valid empty report and leaves history unchanged on malformed files', async () => {
-  const scanner = new SecurityScanner(path.join(root, 'zap-empty'), () => {});
-  const file = path.join(root, 'empty-zap-report.json');
-  fs.writeFileSync(file, JSON.stringify({ '@version': '2.17.0', site: [] }));
-  assert.equal((await scanner.importZapReport(file)).findingCount, 0);
-  for (const malformed of ['{', '{"alerts":[]}', '{"site":[{}]}', '{"site":[{"alerts":[null]}]}']) {
-    fs.writeFileSync(file, malformed);
-    await assert.rejects(scanner.importZapReport(file), /ZAP/);
-  }
-  assert.equal(scanner.state().scans.length, 1);
-});
-
-test('an upgrade keeps legacy ZAP history readable without resuming an old session', () => {
-  const data = path.join(root, 'old-zap');
-  const id = 'a0000000-b000-4000-8000-000000000000';
-  const folder = path.join(data, 'security', 'zap-scans', id);
-  fs.mkdirSync(folder, { recursive: true });
-  const original = JSON.stringify({ id, engine: 'zap', status: 'running', phase: 'capturing', startedAt: '2026-11-27T02:00:00Z', reportReady: true });
-  fs.writeFileSync(path.join(folder, 'session.json'), original);
-  fs.writeFileSync(path.join(folder, 'report.html'), 'Saved legacy report');
-  fs.writeFileSync(path.join(folder, 'proxy.json'), '{}');
+test('retired scanner records stay on disk and do not appear in MobSF history', () => {
+  const data = path.join(root, 'retired-scanner-history');
+  const records = [
+    ['00000000-0000-0000-0000-000000000001', 'scans', { zapReport: { siteCount: 1 } }],
+    ['00000000-0000-0000-0000-000000000002', 'scans', { zapTarget: { endpoint: 'https://example.invalid' } }],
+    ['00000000-0000-0000-0000-000000000003', 'zap-scans', { engine: 'zap' }]
+  ];
+  const originalFiles = records.map(([id, collection, metadata]) => {
+    const directory = path.join(data, 'security', collection, id);
+    fs.mkdirSync(directory, { recursive: true });
+    const file = path.join(directory, 'session.json');
+    const original = JSON.stringify({ id, status: 'running', ...metadata });
+    fs.writeFileSync(file, original);
+    return { file, original, id };
+  });
   const scanner = new SecurityScanner(data, () => {});
-  assert.equal(scanner.state().activeId, undefined);
-  assert.equal(scanner.read(id).status, 'interrupted');
-  assert.match(scanner.read(id).reportWarning, /系统代理恢复记录/);
-  assert.equal(fs.readFileSync(scanner.report(id, 'html'), 'utf8'), 'Saved legacy report');
-  assert.equal(fs.readFileSync(path.join(folder, 'session.json'), 'utf8'), original);
+  assert.deepEqual(scanner.state().scans, []);
+  for (const { file, original, id } of originalFiles) {
+    assert.equal(fs.readFileSync(file, 'utf8'), original);
+    assert.throws(() => scanner.read(id), /记录不存在/);
+  }
 });
-

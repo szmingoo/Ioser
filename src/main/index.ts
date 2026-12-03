@@ -1,12 +1,10 @@
 import { app, BrowserWindow, ipcMain, dialog, shell, Menu } from 'electron';
 import fs from 'node:fs';
-import { ZapConfiguration } from './zap-config';
 import { atomicWrite } from './atomic-write';
 import { FigmaConfiguration } from './figma-config';
 import { figmaFrame, figmaPng } from './figma';
 import { VisualComparisons } from './visual-comparison';
 import type { UiSnapshot } from './ios-ui';
-import { testZapConnection } from './zap-client';
 import { deployLocalService, localServiceUrl } from './local-services';
 import path from 'node:path';
 import { Store } from './store';
@@ -32,7 +30,7 @@ import { configureReportResources } from './kea-report';
 import { discoverDevices, deviceWdaUrl, listDevices, listSimulators, readDeviceLogs, screenshot, connectDevice, bootSimulator, validateSimulatorId } from './ios';
 import { findDevice, selectedDeviceIds } from '../shared/devices';
 import type { WorkspaceModel } from '../shared/model-config';
-import type { DatabaseConfig, LocalService, PackageOperationResult, SecurityRuntimeInput, Settings, TestCase, ZapScanInput } from '../shared/types';
+import type { DatabaseConfig, LocalService, PackageOperationResult, SecurityRuntimeInput, Settings, TestCase } from '../shared/types';
 
 declare const IOSER_DEFAULT_PROMPT: string;
 
@@ -44,7 +42,6 @@ let database: Database;
 let performanceMonitor: PerformanceMonitor;
 let securityScanner: SecurityScanner;
 const deploying = new Set<LocalService>();
-let zapConfiguration: ZapConfiguration;
 let figmaConfiguration: FigmaConfiguration;
 let visualComparisons: VisualComparisons;
 let minioConfiguration: MinioConfiguration;
@@ -77,7 +74,7 @@ function handle(name: string, fn: (...args: any[]) => any) {
   ipcMain.handle(name, async (event, ...args) => {
     if (event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) throw new Error('请求来源无效。');
     try { return await fn(...args); }
-    catch (error: any) { throw new Error(redact(error?.message || String(error), [store.settings.model.apiKey, figmaConfiguration?.token, database.config.password, securityConfiguration?.value.apiKey, minioConfiguration?.current().secretKey, ...(zapConfiguration?.secrets() || [])])); }
+    catch (error: any) { throw new Error(redact(error?.message || String(error), [store.settings.model.apiKey, figmaConfiguration?.token, database.config.password, securityConfiguration?.value.apiKey, minioConfiguration?.current().secretKey])); }
   });
 }
 function assertDevice(id: string) {
@@ -142,16 +139,15 @@ function deploymentPaths() {
   };
 }
 
-async function deploySecurityService(engine: 'mobsf' | 'zap') {
-  if (engine === 'mobsf' && securityScanner.active) throw new Error('请等待安全扫描完成后再部署 MobSF。');
-  return withDeployment(engine, async () => {
-    const configuration = engine === 'zap' ? zapConfiguration : securityConfiguration;
-    const baseUrl = localServiceUrl(engine);
-    const test = engine === 'zap' ? testZapConnection : (config: { baseUrl: string; apiKey: string }) => securityScanner.test(config);
-    const apiKey = await deployLocalService(engine, {
+async function deployMobSF() {
+  if (securityScanner.active) throw new Error('请等待安全扫描完成后再部署 MobSF。');
+  return withDeployment('mobsf', async () => {
+    const configuration = securityConfiguration;
+    const baseUrl = localServiceUrl('mobsf');
+    const apiKey = await deployLocalService('mobsf', {
       ...deploymentPaths(),
       savedSecret: configuration.value.baseUrl === baseUrl ? configuration.value.apiKey : undefined,
-      probe: apiKey => test({ baseUrl, apiKey })
+      probe: apiKey => securityScanner.test({ baseUrl, apiKey })
     });
     return configuration.save({ baseUrl, apiKey });
   });
@@ -162,7 +158,7 @@ function sameDatabaseTarget(one: DatabaseConfig, another: DatabaseConfig) {
 }
 
 function registerIpc() {
-  handle('minio:state', () => minioConfiguration.state());
+  handle('minio:state', includeSecret => minioConfiguration.state(includeSecret === true));
   handle('minio:save', config => {
     checkDeployment('minio');
     return minioConfiguration.save(config);
@@ -356,29 +352,8 @@ function registerIpc() {
   handle('devices:logs', (id, buffer) => { assertDevice(id); return readDeviceLogs(deviceDataPath, id, buffer); });
   handle('devices:applications', id => { assertDevice(id); return installedApplications(deviceDataPath, id); });
   handle('security:state', () => {
-    securityConfiguration.importProvision(); zapConfiguration.importProvision();
-    return { ...securityScanner.state(), config: structuredClone(securityConfiguration.value), credentialWarning: securityConfiguration.warning,
-      zapConfig: structuredClone(zapConfiguration.value), zapCredentialWarning: zapConfiguration.warning };
-  });
-  handle('zap:config', config => { checkDeployment('zap'); return zapConfiguration.save(config); });
-  handle('zap:test', config => testZapConnection(config));
-  handle('zap:deploy', () => deploySecurityService('zap'));
-  handle('zap:start', async (input: ZapScanInput) => {
-    checkDeployment('zap');
-    const device = await bootedSimulator(input?.deviceId);
-    validateBundleId(input.packageName);
-    if (!(await listInstalledApplications(device.id)).some(item => item.packageName === input.packageName)) throw new Error('所选应用未安装，请刷新列表。');
-    checkApplicationChange(device.id);
-    checkDeployment('zap');
-    return securityScanner.startZap(input, zapConfiguration.value, device);
-  });
-  handle('zap:import-report', async () => {
-    const selection = await dialog.showOpenDialog(win, { title: '导入 ZAP JSON 报告', properties: ['openFile'], filters: [{ name: 'JSON 报告', extensions: ['json'] }] });
-    return selection.canceled ? null : securityScanner.importZapReport(selection.filePaths[0]);
-  });
-  handle('zap:setup-help', async () => {
-    const file = path.join(securityResources, packaged ? 'zap-setup.html' : 'docs/zap-setup.html');
-    const error = await shell.openPath(file); if (error) throw new Error(error);
+    securityConfiguration.importProvision();
+    return { ...securityScanner.state(), config: structuredClone(securityConfiguration.value), credentialWarning: securityConfiguration.warning };
   });
   handle('security:config', config => {
     checkDeployment('mobsf');
@@ -386,7 +361,7 @@ function registerIpc() {
     return securityConfiguration.save(config);
   });
   handle('security:test', config => securityScanner.test(config));
-  handle('security:deploy', () => deploySecurityService('mobsf'));
+  handle('security:deploy', () => deployMobSF());
   handle('security:setup-help', async () => {
     const file = path.join(securityResources, packaged ? 'index.html' : 'docs/mobsf-setup.html');
     const error = await shell.openPath(file); if (error) throw new Error(error);
@@ -424,7 +399,7 @@ function registerIpc() {
   handle('security:cancel', id => securityScanner.cancel(id));
   handle('security:report', async (id, format) => { const error = await shell.openPath(securityScanner.report(id, format)); if (error) throw new Error(error); });
   handle('security:export', async (id, format) => {
-    if (!['html', 'json', 'pdf'].includes(format)) throw new Error('导出格式无效。');
+    if (!['json', 'pdf'].includes(format)) throw new Error('导出格式无效。');
     const source = securityScanner.report(id, format);
     const selected = await dialog.showSaveDialog(win, { title: '导出安全扫描报告', defaultPath: `安全扫描-${id}.${format}`, filters: [{ name: format.toUpperCase(), extensions: [format] }] });
     if (selected.canceled || !selected.filePath) return null;
@@ -607,7 +582,6 @@ else {
     if (database.config.enabled) try { await database.connect(); await refreshDatabase(); } catch { /* Show connection failure in the database configuration page. */ }
     win = new BrowserWindow({ width: 1440, height: 940, minWidth: 1120, minHeight: 720, title: 'Ioser · AI 测试工作台', backgroundColor: '#f5f6fa', webPreferences: { preload: path.join(__dirname, 'preload.cjs'), nodeIntegration: false, contextIsolation: true, sandbox: true } });
     performanceMonitor = new PerformanceMonitor(store.dataPath, deviceDataPath, update => { if (!win.isDestroyed()) win.webContents.send('performance:update', update); });
-    zapConfiguration = new ZapConfiguration(store.dataPath);
     figmaConfiguration = new FigmaConfiguration(store.dataPath);
     visualComparisons = new VisualComparisons(store.dataPath, safeResultFile);
     minioConfiguration = new MinioConfiguration(store.dataPath);

@@ -131,15 +131,13 @@
 .installation-results h2{font-size:14px;overflow-wrap:anywhere}
 .installation-results ul{padding:0;list-style:none}
 .installation-results li{display:flex;align-items:baseline;justify-content:space-between;gap:12px;border-top:1px solid var(--border);padding:10px 0;font-size:12px;overflow-wrap:anywhere}
-.zap-form fieldset { display: grid; gap: 18px; margin-top: 18px; }
-.zap-device-fields { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(180px, 1.4fr) auto; gap: 14px; align-items: end; }
-.zap-device-fields > .field { margin: 0; }
-.zap-device-fields > button { min-height: 37px; align-self: end; white-space: nowrap; }
-.zap-auth-heading, .zap-form footer { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
-.zap-auth-heading strong { color: #73558b; font-size: 13px; }
-.zap-header-row { display: grid; grid-template-columns: minmax(90px, 1fr) minmax(120px, 2fr) auto; gap: 10px; align-items: center; }
-.zap-form footer { border-top: 1px solid #eee7f4; padding-top: 16px; color: #80698e; font-size: 12px; }
-.zap-form .security-hint { margin: 0; }
+.security-runtime-form fieldset { display: grid; gap: 18px; margin-top: 18px; }
+.security-runtime-device-fields { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(180px, 1.4fr) auto; gap: 14px; align-items: end; }
+.security-runtime-device-fields > .field { margin: 0; }
+.security-runtime-device-fields > button { min-height: 37px; align-self: end; white-space: nowrap; }
+.security-runtime-form footer { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
+.security-runtime-form footer { border-top: 1px solid #eee7f4; padding-top: 16px; color: #80698e; font-size: 12px; }
+.security-runtime-form .security-hint { margin: 0; }
 
 .unified-model{max-width:760px}
 .unified-model fieldset{border:0;padding:0;margin:0;min-width:0}

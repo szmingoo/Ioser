@@ -10,7 +10,7 @@ async function checkRuntime() {
   const resources = process.argv[2];
   const entry = join(appRoot, 'dist', 'main.cjs');
   if (!existsSync(entry)) throw new Error(`找不到应用入口：${entry}`);
-  for (const relativePath of ['database/init.sql', 'reports/kea2-report.njk', 'webdriveragent/WebDriverAgent.xcodeproj/project.pbxproj', 'security-service/index.html', 'security-service/zap-setup.html', 'security-service/docker-compose.minio.yml']) {
+  for (const relativePath of ['database/init.sql', 'reports/kea2-report.njk', 'webdriveragent/WebDriverAgent.xcodeproj/project.pbxproj', 'security-service/index.html', 'security-service/docker-compose.minio.yml']) {
     const resource = statSync(join(resources, relativePath), { throwIfNoEntry: false });
     if (!resource?.isFile() || !resource.size) throw new Error(`安装包缺少资源或文件为空：${relativePath}`);
   }

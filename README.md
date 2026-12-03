@@ -10,9 +10,9 @@
 ## 功能
 
 - 沿用 Androider 的导航、用例列表、编辑弹窗、模型配置、执行进度、报告与数据库界面。
-- 已同步 Androider 最新源码的导航交互：点击侧栏空白处或聚焦侧栏后按 Enter / 空格收放，记住状态，收起后悬停显示名称；MobSF 和 ZAP 连接配置独立放在“项目设置”中。
-- 安全扫描使用独立 MobSF 服务，选择 Simulator `.app` 后自动封装送检；支持风险筛选、证据搜索、扫描历史、HTML、原始 PDF 和 JSON 导出。
-- 数据库、MobSF 和 ZAP 配置页可以部署本机 Docker 服务并在验证后保存连接。安全扫描页可离线导入 ZAP JSON 报告并导出 HTML 或 JSON 摘要。
+- 已同步 Androider 最新源码的导航交互：点击侧栏空白处或聚焦侧栏后按 Enter / 空格收放，记住状态，收起后悬停显示名称；MobSF 连接配置位于“项目设置”中。
+- 安全扫描使用独立 MobSF 服务，选择 Simulator `.app` 后自动封装送检。可以筛选风险、搜索证据、查看扫描历史和 HTML 报告，并导出原始 PDF 或 JSON。
+- 数据库、MobSF 和 MinIO 配置页可以部署本机 Docker 服务并在验证后保存连接。
 - 对照 Androider 1.0.27 更新了统一模型配置，以及静态分析与运行检查的组合流程。iOS 运行检查使用 WDA Explorer。
 - 对照 Androider 1.0.28 同步探索测试的必填自动登录：启动前识别登录页并填入账号密码，登录未完成则停止；凭据表单不会交给随机事件。
 - 对照 Androider 最新源码同步 Figma 验证画板链接持久化与 MobSF/Figma 启动自动连接检查；令牌与 API Key 只保存在本机工作空间，不写入数据库。
@@ -122,7 +122,7 @@ MobSF 服务端会保留收到的归档及分析数据。“取消等待”停�
 原始 MobSF PDF 保持其原始评级。部分多架构 Mach-O 检查只覆盖默认切片，源代码规则和运行时网络、Keychain、动态行为未检测。
 在“安全扫描 → 扫描方式”选择“MobSF + WDA 运行检查”，选择已连接 WDA 的 Simulator 和已安装的用户应用。Ioser 从该 Simulator 读取应用包交给 MobSF，然后用 WDA Explorer 记录页面状态、应用意外退出、WDA 超时和规则结果。可设置探索时长、事件上限、Figma 覆盖目标和 JSON 规则脚本。
 
-组合扫描历史可分别打开 MobSF 静态报告和 WDA 运行报告。停止运行检查时会保留已经生成的报告；当静态分析和运行检查只有一项成功时，记录标记为“部分完成”并保留该阶段的报告，与 Androider 1.0.27 一致。已有的 ZAP 告警可在同一页面查看。
+组合扫描历史可分别打开 MobSF 静态报告和 WDA 运行报告。停止运行检查时会保留已经生成的报告；当静态分析和运行检查只有一项成功时，记录标记为“部分完成”并保留该阶段的报告，与 Androider 1.0.27 一致。
 
 真实 MobSF 联调：
 
@@ -142,25 +142,6 @@ Mac 原生校验 / ditto 封装、双架构应用运行及 DMG 安装仍待 Mac 
 [双架构镜像构建](https://github.com/MobSF/Mobile-Security-Framework-MobSF/blob/v4.6.4/.github/workflows/docker-release.yml)。
 核对版本对应提交 `9e15fccef0dc3f8843ca94664300771c8faf1d48`。MobSF 使用 GPL-3.0，通过外部服务 API 集成；DMG 不内嵌其服务端代码或镜像。
 详细操作见 [部署说明](docs/mobsf-setup.html)。
-
-## ZAP 接口检查与报告导入
-
-在“项目设置 → ZAP 连接配置”点击“部署环境”，本机服务可访问后会自动保存地址和 API Key。也可以手动填写已有 ZAP 服务。
-附带的 ZAP 2.17.0 镜像配置使用独立的数据卷，默认回环端口 `18082`，健康检查端口与监听端口一致。连接测试读取版本接口。
-
-在“安全扫描”选择“ZAP 接口检查”，选已启动的 Simulator、已安装应用和指定接口 URL。ZAP 只对该接口发送 HEAD 和 OPTIONS，检查传输协议、响应头和允许的方法。可填写鉴权 Header 或导入 HTTP Basic JSON。鉴权请求使用 HTTPS 或本机回环，Ioser 本地报告省略鉴权信息和 URL 查询参数。
-Mac DMG 会附带 Compose 配置、部署脚本和说明。命令行部署方式如下。
-
-```sh
-npm run setup:zap
-# 安装版：
-sh "/Applications/Ioser.app/Contents/Resources/security-service/scripts/setup-zap.sh"
-```
-
-在“安全扫描”点击“导入 ZAP 报告”，选择 Traditional JSON Report 或 Traditional JSON Report with Requests and Responses。
-文件须为 UTF-8，大小不超过 20 MB。导入可离线完成。结果支持风险等级筛选、搜索、查看受影响地址和修复建议、导出独立 HTML 或 JSON 摘要。
-摘要省略请求响应原文及 URL 的查询参数。旧版 ZAP 扫描历史仍可打开，未结束记录显示为中断。
-如历史记录提示旧版留有代理恢复记录，请到 macOS 网络设置核对。详见 [ZAP 部署说明](docs/zap-setup.html)。
 
 ## 稳定性探索与规则
 

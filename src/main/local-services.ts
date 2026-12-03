@@ -14,12 +14,11 @@ const postgresInitMount = '/docker-entrypoint-initdb.d/001-ioser.sql';
 const services = {
   postgres: { title: 'PostgreSQL', project: 'ioser', compose: 'docker-compose.yml', containerPort: 5432, port: 15432, volume: 'ioser-postgres16-data', destination: '/var/lib/postgresql/data', variable: 'IOSER_DB_PASSWORD' },
   mobsf: { title: 'MobSF', project: 'ioser-security', compose: 'docker-compose.mobsf.yml', containerPort: 8000, port: 18001, volume: 'ioser-security_ioser-mobsf-data', destination: '/home/mobsf/.MobSF', variable: 'IOSER_MOBSF_API_KEY' },
-  zap: { title: 'ZAP', project: 'ioser-zap', compose: 'docker-compose.zap.yml', containerPort: 18082, port: 18082, volume: 'ioser-zap_ioser-zap-data', destination: '/home/zap/.ZAP', variable: 'IOSER_ZAP_API_KEY' },
   minio: { title: 'MinIO', project: 'ioser-storage', compose: 'docker-compose.minio.yml', containerPort: 9000, port: 19093, volume: 'ioser-minio-data', destination: '/data', variable: 'IOSER_MINIO_SECRET' }
 } as const;
 
 export const localServiceHost = '127.0.0.1';
-export const localServiceUrl = (service: 'mobsf' | 'zap' | 'minio') => `http://${localServiceHost}:${services[service].port}`;
+export const localServiceUrl = (service: 'mobsf' | 'minio') => `http://${localServiceHost}:${services[service].port}`;
 
 type Binding = { HostIp: string; HostPort: string };
 type Container = {
@@ -204,11 +203,8 @@ export async function deployLocalService(service: LocalService, options: {
     throw new Error('已有 PostgreSQL 容器使用其他数据库名称或用户名，请手动配置连接。');
   }
   if (service === 'minio' && varValue(container.Config.Env, 'MINIO_ROOT_USER') !== 'ioser') throw new Error('现有 MinIO 容器使用其他用户名，请手动配置连接。');
-  const containerSecret = service === 'zap' ? varValue(container.Config.Cmd, 'api.key') : varValue(container.Config.Env, service === 'postgres' ? 'POSTGRES_PASSWORD' : service === 'minio' ? 'MINIO_ROOT_PASSWORD' : 'MOBSF_API_KEY');
-  // ZAP's version endpoint may allow requests without authentication. Use the
-  // verified container's configured key before any previously saved candidate.
+  const containerSecret = varValue(container.Config.Env, service === 'postgres' ? 'POSTGRES_PASSWORD' : service === 'minio' ? 'MINIO_ROOT_PASSWORD' : 'MOBSF_API_KEY');
   const secrets = [...new Set([containerSecret, expected?.secret, previous?.volume === volume ? previous.secret : undefined, options.savedSecret].filter((value): value is string => Boolean(value)))];
-  if (service === 'zap' && !containerSecret) throw new Error('无法从本机 ZAP 容器确认其 API Key，请手动配置连接。');
   if (!secrets.length) throw new Error(`无法从 ${dockerName} 读取连接凭据，请手动配置连接。`);
   let requiresVolume = previous?.volume === volume && previous.requiresVolume === true;
   if (!container.State.Running) {
@@ -238,10 +234,7 @@ export async function deployLocalService(service: LocalService, options: {
   while (Date.now() < deadline) {
     const current = await inspect();
     if (!current?.State.Running) throw new Error(`${spec.title} 容器已停止，请在 Docker Desktop 中查看 ${dockerName} 的日志。`);
-    // Older Ioser ZAP containers used the image's default health-check port.
-    // A successful probe on the mapped port lets those containers stay in place.
-    const legacyZapHealth = service === 'zap' && varValue(current.Config.Env, 'ZAP_PORT') !== String(spec.containerPort);
-    if (legacyZapHealth || !current.State.Health || current.State.Health.Status === 'healthy') {
+    if (!current.State.Health || current.State.Health.Status === 'healthy') {
       for (const secret of secrets) {
         try { await options.probe(secret); } catch { continue; }
         await remember(file, { secret, volume, ...(requiresVolume ? { requiresVolume: true } : {}) });

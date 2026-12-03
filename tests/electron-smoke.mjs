@@ -9,11 +9,6 @@ fs.mkdirSync('test-results', { recursive: true });
 const directory = fs.mkdtempSync(path.resolve('.test-data', 'ui-'));
 const env = { ...process.env, IOSER_DATA_DIR: directory }; delete env.ELECTRON_RUN_AS_NODE;
 const service = http.createServer((request, response) => {
-  if (request.url === '/JSON/core/view/version/' && request.headers['x-zap-api-key'] === 'test-only-zap-key') {
-    response.writeHead(200, { 'Content-Type': 'application/json' });
-    response.end(JSON.stringify({ version: '2.17.0' }));
-    return;
-  }
   response.writeHead(request.headers.authorization === 'test-only-navigation-key' ? 200 : 401, { 'Content-Type': 'application/json' });
   response.end(JSON.stringify(request.headers.authorization === 'test-only-navigation-key' ? { content: [], count: 0 } : { error: 'Unauthorized' }));
 });
@@ -73,17 +68,23 @@ try {
   await page.waitForFunction(() => document.querySelector('.sidebar').getBoundingClientRect().width > 200);
   await page.getByRole('button', { name: '安全扫描', exact: true }).click();
   assert.equal(await page.locator('.sidebar-toggle').count(), 0, 'sidebar now toggles through its blank area or keyboard');
-  await page.getByRole('button', { name: 'ZAP 连接配置', exact: true }).click();
-  await page.getByRole('heading', { name: 'ZAP 连接配置', exact: true }).waitFor();
-  await page.locator('.security-settings-card[aria-busy="false"]').waitFor();
-  assert.equal(await page.getByLabel('ZAP 服务地址', { exact: true }).inputValue(), 'http://127.0.0.1:18082');
-  assert.equal(await page.getByLabel('ZAP API Key', { exact: true }).getAttribute('type'), 'password');
-  assert.equal(await page.getByRole('button', { name: '部署环境', exact: true }).isEnabled(), true);
-  await page.getByLabel('ZAP 服务地址', { exact: true }).fill(serviceUrl);
-  await page.getByLabel('ZAP API Key', { exact: true }).fill('test-only-zap-key');
-  await page.getByRole('button', { name: '保存并测试连接', exact: true }).click();
-  await page.locator('.connection-reply').filter({ hasText: 'ZAP 2.17.0 服务可访问' }).waitFor();
-  await page.screenshot({ path: 'test-results/zap-config.png', fullPage: true });
+  const minioSecret = 'fixture-minio-secret';
+  await page.evaluate(secretKey => window.api.minioSave({
+    endpoint: 'http://127.0.0.1:19093', bucket: 'ioser', prefix: 'regression', accessKey: 'ioser', secretKey
+  }), minioSecret);
+  assert.equal(await page.evaluate(async () => (await window.api.minioState()).config.secretKey), '');
+  await page.getByRole('button', { name: 'MinIO 连接配置', exact: true }).click();
+  const revealMinio = page.getByRole('button', { name: '显示 MinIO Secret Key', exact: true });
+  const minioKey = page.getByLabel('Secret Key', { exact: true });
+  await revealMinio.waitFor();
+  assert.equal(await minioKey.inputValue(), '');
+  assert.equal(await minioKey.getAttribute('type'), 'password');
+  await revealMinio.click();
+  await page.getByRole('button', { name: '隐藏 MinIO Secret Key', exact: true }).waitFor();
+  assert.equal(await minioKey.inputValue(), minioSecret);
+  await page.getByRole('button', { name: '隐藏 MinIO Secret Key', exact: true }).click();
+  assert.equal(await minioKey.getAttribute('type'), 'password');
+  assert(!fs.readFileSync(path.join(directory, 'minio.json'), 'utf8').includes(minioSecret));
   await page.getByRole('button', { name: '数据库配置', exact: true }).click();
   await page.getByRole('heading', { name: '数据库配置', exact: true }).waitFor();
   assert.equal(await page.getByRole('button', { name: '部署环境', exact: true }).isEnabled(), true);
@@ -91,28 +92,6 @@ try {
   await page.locator('.security-settings-card[aria-busy="false"]').waitFor();
   assert.equal(await page.getByRole('button', { name: '部署环境', exact: true }).isEnabled(), true);
   await page.getByRole('button', { name: '安全扫描', exact: true }).click();
-  const zapFile = path.join(directory, 'test-zap.json'), exportFile = path.join(directory, 'zap-summary.json'), htmlExport = path.join(directory, 'zap-report.html');
-  fs.writeFileSync(zapFile, JSON.stringify({ '@version': '2.17.0', site: [{ '@name': 'https://example.invalid', alerts: [{ alert: 'Fixture response header', riskcode: '1', instances: [{ uri: '/profile?key=private-value', method: 'GET', requestHeader: 'fixture-raw-request' }] }] }] }));
-  await app.evaluate(({ dialog }, { zapFile, exportFile, htmlExport }) => {
-    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [zapFile] });
-    dialog.showSaveDialog = async (_window, options) => ({ canceled: false, filePath: options.defaultPath.endsWith('.html') ? htmlExport : exportFile });
-  }, { zapFile, exportFile, htmlExport });
-  await page.getByRole('button', { name: '导入 ZAP 报告', exact: true }).click();
-  await page.getByRole('heading', { name: /ZAP 告警/ }).waitFor();
-  await page.getByLabel('安全风险等级', { exact: true }).selectOption('low');
-  await page.getByText('Fixture response header', { exact: true }).click();
-  await page.getByText('GET https://example.invalid/profile', { exact: false }).waitFor();
-  await page.getByRole('button', { name: '导出 JSON 摘要', exact: true }).click();
-  await page.getByText('报告已导出', { exact: true }).waitFor();
-  assert.doesNotMatch(fs.readFileSync(exportFile, 'utf8'), /private-value|fixture-raw-request/);
-  await page.getByRole('button', { name: '导出 ZAP HTML', exact: true }).click();
-  await page.locator('button:not([disabled])').filter({ hasText: '导出 ZAP HTML' }).waitFor();
-  const html = fs.readFileSync(htmlExport, 'utf8');
-  assert.match(html, /Fixture response header/);
-  assert.doesNotMatch(html, /private-value|fixture-raw-request/);
-  await page.getByRole('button', { name: '测试用例', exact: true }).click();
-  await page.getByRole('button', { name: '安全扫描', exact: true }).click();
-  await page.getByRole('heading', { name: /ZAP 告警/ }).waitFor();
   const navigation = await page.locator('nav > button').allTextContents();
   assert(navigation[0].includes('测试用例') && navigation[1].includes('安装升级') && navigation[2].includes('安全扫描'));
   const { version } = JSON.parse(fs.readFileSync('package.json', 'utf8'));
@@ -250,8 +229,10 @@ try {
   await page.getByRole('heading', { name: 'MobSF + WDA 运行检查', exact: true }).waitFor();
   await page.getByLabel('Figma 链接', { exact: true }).waitFor();
   assert(await page.getByRole('button', { name: '开始扫描', exact: true }).isDisabled());
-  await page.getByLabel('扫描方式', { exact: true }).selectOption('zap');
-  await page.getByLabel('iOS Simulator', { exact: true }).waitFor();
+  assert.deepEqual(await page.getByLabel('扫描方式', { exact: true }).locator('option').evaluateAll(items => items.map(item => item.value)), ['mobsf', 'combined']);
+  assert.equal(await page.getByRole('button', { name: 'ZAP 连接配置', exact: true }).count(), 0);
+  assert.equal(await page.getByRole('button', { name: /导入.*ZAP.*报告/ }).count(), 0);
+  assert.equal(await page.evaluate(() => Object.keys(window.api).some(name => name.startsWith('zap'))), false);
   await page.locator('#workspace-navigation').focus(); await page.keyboard.press('Enter');
   await page.locator('.sidebar.is-collapsed').waitFor();
   await app.close(); app = await electron.launch({ args: ['.'], env });
@@ -264,5 +245,5 @@ try {
   assert.equal(await page.getByLabel('MobSF API Key', { exact: true }).inputValue(), 'test-only-navigation-key', 'encrypted key survives restart');
   await page.screenshot({ path: 'test-results/security-config-collapsed.png', fullPage: true });
   assert.deepEqual(errors, []);
-  console.log('Electron UI smoke passed: cases, service settings, UI comparison and export, ZAP import/filter/export/history, sidebar navigation, Simulator .app, performance and stability.');
+  console.log('Electron UI smoke passed: cases, service settings, UI comparison and export, MobSF security modes, sidebar navigation, Simulator .app, performance and stability.');
 } finally { await app.close(); await new Promise(resolve => { service.close(resolve); service.closeAllConnections(); }); }
