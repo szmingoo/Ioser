@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, dialog, shell, Menu } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, shell, Menu, screen } from 'electron';
 import fs from 'node:fs';
 import { atomicWrite } from './atomic-write';
 import { FigmaConfiguration } from './figma-config';
@@ -603,7 +603,16 @@ else {
     store = new Store(dataPath, IOSER_DEFAULT_PROMPT);
     database = new Database(store.dataPath, path.join(resourceRoot, 'database', 'init.sql'));
     if (database.config.enabled) try { await database.connect(); await refreshDatabase(); } catch { /* Show connection failure in the database configuration page. */ }
-    win = new BrowserWindow({ width: 1440, height: 940, minWidth: 1120, minHeight: 720, title: 'Ioser · AI 测试工作台', backgroundColor: '#f5f6fa', webPreferences: { preload: path.join(__dirname, 'preload.cjs'), nodeIntegration: false, contextIsolation: true, sandbox: true } });
+    const { workArea } = screen.getPrimaryDisplay();
+    const width = Math.min(1280, Math.floor(workArea.width * 0.88));
+    const height = Math.min(800, Math.floor(workArea.height * 0.88));
+    win = new BrowserWindow({
+      x: workArea.x + Math.floor((workArea.width - width) / 2),
+      y: workArea.y + Math.floor((workArea.height - height) / 2),
+      width, height, minWidth: Math.min(900, width), minHeight: Math.min(560, height),
+      title: 'Ioser · AI 测试工作台', backgroundColor: '#f5f6fa',
+      webPreferences: { preload: path.join(__dirname, 'preload.cjs'), nodeIntegration: false, contextIsolation: true, sandbox: true }
+    });
     performanceMonitor = new PerformanceMonitor(store.dataPath, deviceDataPath, update => { if (!win.isDestroyed()) win.webContents.send('performance:update', update); });
     figmaConfiguration = new FigmaConfiguration(store.dataPath);
     visualComparisons = new VisualComparisons(store.dataPath, safeResultFile);

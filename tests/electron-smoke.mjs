@@ -17,6 +17,16 @@ const serviceUrl = `http://127.0.0.1:${service.address().port}`;
 let app = await electron.launch({ args: ['.'], env });
 try {
   let page = await app.firstWindow(); await page.getByRole('heading', { name: '测试用例', exact: true }).waitFor();
+  const { bounds, workArea, maximized, fullscreen } = await app.evaluate(({ BrowserWindow, screen }) => {
+    const main = BrowserWindow.getAllWindows()[0];
+    return { bounds: main.getBounds(), workArea: screen.getPrimaryDisplay().workArea, maximized: main.isMaximized(), fullscreen: main.isFullScreen() };
+  });
+  assert.equal(maximized || fullscreen, false, 'Ioser starts in a normal window');
+  const frameTolerance = 12; // Native frame and DPI rounding can change the reported bounds slightly.
+  assert(Math.abs(bounds.width - Math.min(1280, Math.floor(workArea.width * 0.88))) <= frameTolerance, 'startup width fits the work area');
+  assert(Math.abs(bounds.height - Math.min(800, Math.floor(workArea.height * 0.88))) <= frameTolerance, 'startup height fits the work area');
+  assert(Math.abs(bounds.x + bounds.width / 2 - workArea.x - workArea.width / 2) <= frameTolerance, 'window is centered horizontally');
+  assert(Math.abs(bounds.y + bounds.height / 2 - workArea.y - workArea.height / 2) <= frameTolerance, 'window is centered vertically');
   const errors = []; page.on('pageerror', error => errors.push(error.message));
   await page.getByRole('button', { name: '新增用例', exact: true }).click();
   const dialog = page.getByRole('dialog');
