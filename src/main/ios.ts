@@ -69,7 +69,6 @@ export async function listDevices(dataPath: string): Promise<Device[]> {
   }));
   return devices;
 }
-export const discoverDevices = listDevices;
 export async function connectDevice(dataPath: string, address: string, deviceId: string) {
   validateSimulatorId(deviceId);
   const wdaUrl = validateWdaAddress(address);
@@ -90,13 +89,25 @@ export async function connectDevice(dataPath: string, address: string, deviceId:
   fs.renameSync(file + '.tmp', file);
   return listDevices(dataPath);
 }
-export async function bootSimulator(deviceId: string) {
+export async function bootSimulator(deviceId: string, allowBoot = true) {
   validateSimulatorId(deviceId);
   const all = await listSimulators();
   const device = all.find(item => item.id === deviceId);
   if (!device) throw new Error('模拟器不存在或 iOS Runtime 未安装。');
-  if (device.simulatorState !== 'Booted') await xcrun(['simctl', 'boot', deviceId], 60000);
-  await xcrun(['simctl', 'bootstatus', deviceId, '-b'], 600000);
+  if (device.simulatorState !== 'Booted') {
+    if (!allowBoot) throw new Error('请先启动所选 Simulator。');
+    await xcrun(['simctl', 'boot', deviceId], 60000);
+  }
+  await xcrun(['simctl', 'bootstatus', deviceId, ...(allowBoot ? ['-b'] : [])], 600000);
+}
+export async function shutdownSimulator(deviceId: string) {
+  validateSimulatorId(deviceId);
+  try { await xcrun(['simctl', 'shutdown', deviceId], 60000); }
+  catch (error) {
+    const devices = await listSimulators().catch(() => []);
+    const device = devices.find(item => item.id.toLowerCase() === deviceId.toLowerCase());
+    if (device?.simulatorState !== 'Shutdown') throw error;
+  }
 }
 export async function screenshot(_dataPath: string, deviceId: string) {
   validateSimulatorId(deviceId);

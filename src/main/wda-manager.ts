@@ -1,10 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
 import net from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 import { requireMac, xcrun } from './native';
-import { bootSimulator, connectDevice, validateSimulatorId } from './ios';
+import { bootSimulator, connectDevice, listDevices, validateSimulatorId } from './ios';
 import { WdaClient } from './wda';
 
 export class WdaManager {
@@ -12,12 +13,14 @@ export class WdaManager {
   private starting = new Map<string, Promise<Awaited<ReturnType<typeof connectDevice>>>>();
   private allocating: Promise<void> = Promise.resolve();
   constructor(private dataPath: string, private projectPath: string) {}
-  start(id: string) {
+  get busy() { return this.starting.size > 0; }
+  start(id: string, allowBoot: boolean) {
     validateSimulatorId(id); requireMac();
-    const pending = this.starting.get(id);
+    const key = id.toLowerCase();
+    const pending = this.starting.get(key);
     if (pending) return pending;
-    const promise = this.launch(id).finally(() => this.starting.delete(id));
-    this.starting.set(id, promise);
+    const promise = this.launch(id, allowBoot).finally(() => this.starting.delete(key));
+    this.starting.set(key, promise);
     return promise;
   }
   private async reservePort(id: string) {
@@ -43,9 +46,19 @@ export class WdaManager {
       return port;
     } finally { release(); }
   }
-  private async launch(id: string) {
-    if (this.children.has(id)) throw new Error('此 Simulator 的 WDA 已启动。若连接失败，请重启 Ioser 后再试。');
-    await bootSimulator(id);
+  private async launch(id: string, allowBoot: boolean) {
+    const key = id.toLowerCase();
+    const existing = this.children.get(key);
+    if (existing) {
+      const devices = await listDevices(this.dataPath);
+      if (devices.some(device => device.id.toLowerCase() === key && device.state === 'device')) return devices;
+      if (this.children.get(key) === existing) {
+        const stopped = once(existing, 'close', { signal: AbortSignal.timeout(5000) });
+        this.stopChild(existing);
+        await stopped.catch(() => { throw new Error('旧的 WDA 进程仍在退出，请稍后重试。'); });
+      }
+    }
+    await bootSimulator(id, allowBoot);
     const port = await this.reservePort(id), baseUrl = `http://127.0.0.1:${port}`;
     const directory = path.join(this.dataPath, 'wda', id);
     fs.mkdirSync(directory, { recursive: true });
@@ -73,12 +86,12 @@ export class WdaManager {
     ], {
       cwd: sourceCopy, detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, USE_PORT: String(port), USE_IP: '127.0.0.1', MJPEG_SERVER_PORT: String(port + 1) },
     });
-    this.children.set(id, child);
+    this.children.set(key, child);
     output.once('error', error => { tail += `\n无法写入 WDA 日志：${error.message}`; exited = true; this.stopChild(child); });
     const append = (chunk: Buffer) => { output.write(chunk); tail = (tail + chunk.toString()).slice(-5000); };
     child.stdout?.on('data', append); child.stderr?.on('data', append);
     child.once('error', error => { tail += error.message; exited = true; });
-    child.once('close', () => { exited = true; output.end(); if (this.children.get(id) === child) this.children.delete(id); });
+    child.once('close', () => { exited = true; output.end(); if (this.children.get(key) === child) this.children.delete(key); });
     try {
       const deadline = Date.now() + 240000;
       while (Date.now() < deadline) {
@@ -96,6 +109,11 @@ export class WdaManager {
   private stopChild(child: ChildProcess) {
     if (!child.pid || child.exitCode !== null) return;
     try { process.kill(-child.pid, 'SIGTERM'); } catch { child.kill('SIGTERM'); }
+  }
+  isStarting(id: string) { return this.starting.has(id.toLowerCase()); }
+  stop(id: string) {
+    const child = this.children.get(id.toLowerCase());
+    if (child) this.stopChild(child);
   }
   stopAll() { for (const child of this.children.values()) this.stopChild(child); }
 }

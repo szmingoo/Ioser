@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Compass, Database, Download, GitCompareArrows, Image as ImageIcon, PenTool } from 'lucide-react';
 import { DatabasePage } from './DatabasePages';
 import { InstallationPage } from './InstallationPage';
@@ -49,6 +49,8 @@ function App() {
   const [devices, setDevices] = useState<Device[]>([]);
   const [selectedDevices, setSelectedDevices] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem('selectedDevices') || '[]'); } catch { return []; } });
   const [deviceBusy, setDeviceBusy] = useState(false);
+  const deviceRefresh = useRef<Promise<void> | undefined>(undefined);
+  const deviceRevision = useRef(0);
   const [search, setSearch] = useState('');
   const [selectedCases, setSelectedCases] = useState<number[]>([]);
   const [pagination, setPagination] = useState(1);
@@ -70,7 +72,7 @@ function App() {
   const [image, setImage] = useState<{ title: string; src: string }>();
   const stateRef = useRef(state);
   stateRef.current = state;
-  const notice = (text: string, error = false) => setToast({ text, error });
+  const notice = useCallback((text: string, error = false) => setToast({ text, error }), []);
   async function deploy(service: Exclude<LocalService, 'minio'>) {
     setDeploying(previous => ({ ...previous, [service]: true }));
     try {
@@ -89,16 +91,24 @@ function App() {
     const saved = await api.saveSettings(next);
     setState(previous => previous ? { ...previous, settings: saved } : previous);
   }
-  function updateDevices(found: Device[]) {
+  const updateDevices = useCallback((found: Device[]) => {
+    deviceRevision.current++;
     setDevices(found);
     setSelectedDevices(previous => { const kept = selectedDeviceIds(found, previous); const online = found.filter(d => d.state === 'device').map(d => d.id); return kept.length ? kept : online.length === 1 ? online : []; });
-  }
-  async function refreshDevices() {
-    setDeviceBusy(true);
-    try {
-      updateDevices(await api.devices());
-    } catch (error) { notice(errorText(error), true); } finally { setDeviceBusy(false); }
-  }
+  }, []);
+  const refreshDevices = useCallback((quiet = false) => {
+    if (deviceRefresh.current) return deviceRefresh.current;
+    const revision = deviceRevision.current;
+    if (!quiet) setDeviceBusy(true);
+    const pending = api.devices().then(found => {
+      if (revision === deviceRevision.current) updateDevices(found);
+    }).catch(error => { if (!quiet) notice(errorText(error), true); }).finally(() => {
+      deviceRefresh.current = undefined;
+      setDeviceBusy(false);
+    });
+    deviceRefresh.current = pending;
+    return pending;
+  }, [notice, updateDevices]);
   useEffect(() => {
     void attempt(async () => { const initial = await refreshState(); setRequirement(initial.project.requirement); setRequirementName(initial.project.requirementName); setPrompt(initial.prompt); });
     void refreshDevices();
@@ -108,6 +118,23 @@ function App() {
       if (run.status !== 'running') { void refreshState(); notice(run.status === 'cancelled' ? '测试已停止，报告已保存' : `测试结束：${run.results.filter(r => r.status === 'passed').length} 项通过，${run.results.filter(r => r.status === 'failed').length} 项失败`); }
     });
   }, []);
+  useEffect(() => {
+    if (!navigator.platform.startsWith('Mac')) return;
+    const timer = window.setInterval(() => { void refreshDevices(true); }, 5000);
+    return () => window.clearInterval(timer);
+  }, [refreshDevices]);
+  useEffect(() => {
+    if (page !== 'devices') return;
+    let active = true;
+    const refreshOnFocus = () => {
+      void (deviceRefresh.current ?? Promise.resolve()).then(() => {
+        if (active) return refreshDevices();
+      });
+    };
+    refreshOnFocus();
+    window.addEventListener('focus', refreshOnFocus);
+    return () => { active = false; window.removeEventListener('focus', refreshOnFocus); };
+  }, [page, refreshDevices]);
   useEffect(() => { localStorage.setItem('selectedDevices', JSON.stringify(selectedDevices)); }, [selectedDevices]);
   useEffect(() => { try { localStorage.setItem('ioser.sidebarCollapsed', String(sidebarCollapsed)); } catch { /* Navigation remains usable when preferences cannot be saved. */ } }, [sidebarCollapsed]);
   useEffect(() => {

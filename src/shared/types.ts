@@ -5,7 +5,7 @@ import type { WorkspaceModel } from './model-config';
 
 export interface ModelConfig { baseUrl: string; model: string; apiKey: string }
 export interface Settings { model: WorkspaceModel; caseTimeout: number; continueOnFailure: boolean; packageName: string; maxConcurrency: number }
-export interface Device { id: string; state: string; label: string; aliases?: string[]; simulatorState?: string; wdaUrl?: string; modelIdentifier?: string }
+export interface Device { id: string; state: string; label: string; aliases?: string[]; simulatorState?: string; wdaUrl?: string; wdaStartup?: 'starting' | 'failed'; modelIdentifier?: string }
 export interface SimulatorApp { path: string; bundleId: string; name: string; version: string; minimumOS?: string; architectures: string[] }
 export type DeviceLogBuffer = 'recent' | 'crash';
 export interface DeviceLogSnapshot { deviceId: string; buffer: DeviceLogBuffer; text: string; capturedAt: string; truncated: boolean }
@@ -133,6 +133,7 @@ export interface Api extends RegressionApi, AppDiffApi {
   devices(): Promise<Device[]>;
   connect(address: string, deviceId: string): Promise<Device[]>;
   bootSimulator(deviceId: string): Promise<Device[]>;
+  shutdownSimulator(deviceId: string): Promise<Device[]>;
   startWda(deviceId: string): Promise<Device[]>;
   importApp(): Promise<SimulatorApp | null>;
   installApp(deviceId: string, appPath: string): Promise<SimulatorApp>;

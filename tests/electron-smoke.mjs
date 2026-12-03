@@ -288,6 +288,85 @@ try {
   await page.locator('.security-settings-card[aria-busy="false"]').waitFor();
   assert.equal(await page.getByLabel('MobSF API Key', { exact: true }).inputValue(), 'test-only-navigation-key', 'encrypted key survives restart');
   await page.screenshot({ path: 'test-results/security-config-collapsed.png', fullPage: true });
+
+  const stoppedSimulator = { id: '11111111-1111-4111-8111-111111111111', label: 'iPhone SE fixture', state: 'shutdown', simulatorState: 'Shutdown' };
+  const bootedSimulator = { id: '22222222-2222-4222-8222-222222222222', label: 'iPhone 15 fixture', state: 'unconfigured', simulatorState: 'Booted' };
+  const readySimulator = { id: '33333333-3333-4333-8333-333333333333', label: 'iPhone 16 fixture', state: 'device', simulatorState: 'Booted' };
+  await assert.rejects(page.evaluate(() => window.api.shutdownSimulator('all')), /Simulator UDID 无效/);
+  await app.evaluate(({ ipcMain }, { devices, diagnosticsDevice, shutdownDevice }) => {
+    globalThis.simulatorFixture = devices;
+    for (const channel of ['devices', 'devices:boot', 'devices:wda', 'devices:screenshot', 'devices:logs', 'devices:shutdown']) ipcMain.removeHandler(channel);
+    ipcMain.handle('devices', () => globalThis.simulatorFixture);
+    ipcMain.handle('devices:boot', (_, id) => {
+      if (id !== shutdownDevice) throw new Error('Boot requested for the wrong simulator');
+      globalThis.simulatorFixture = globalThis.simulatorFixture.map(device => device.id === id
+        ? { ...device, state: 'device', simulatorState: 'Booted' } : device);
+      return globalThis.simulatorFixture;
+    });
+    ipcMain.handle('devices:wda', (_, id) => {
+      if (id !== diagnosticsDevice) throw new Error('WDA retry requested for the wrong simulator');
+      globalThis.simulatorFixture = globalThis.simulatorFixture.map(device => device.id === id
+        ? { ...device, state: 'device', wdaStartup: undefined } : device);
+      return globalThis.simulatorFixture;
+    });
+    ipcMain.handle('devices:screenshot', (_, id) => {
+      if (id !== diagnosticsDevice) throw new Error('Screenshot requested for the wrong simulator');
+      return 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADElEQVQImWMoC7oOAALhAaDDkk2VAAAAAElFTkSuQmCC';
+    });
+    ipcMain.handle('devices:logs', (_, deviceId, buffer) => {
+      if (deviceId !== diagnosticsDevice) throw new Error('Logs requested for the wrong simulator');
+      return { deviceId, buffer, text: 'Simulator log fixture', capturedAt: new Date().toISOString(), truncated: false };
+    });
+    ipcMain.handle('devices:shutdown', (_, id) => {
+      if (id !== shutdownDevice) throw new Error('Shutdown requested for the wrong simulator');
+      globalThis.simulatorFixture = globalThis.simulatorFixture.map(device => device.id === id
+        ? { ...device, state: 'shutdown', simulatorState: 'Shutdown' } : device);
+      return globalThis.simulatorFixture;
+    });
+  }, { devices: [stoppedSimulator, bootedSimulator, readySimulator], diagnosticsDevice: bootedSimulator.id, shutdownDevice: stoppedSimulator.id });
+  await page.getByRole('button', { name: '模拟器配置', exact: true }).click();
+  const simulatorCards = page.locator('.device-card');
+  await simulatorCards.first().getByText(readySimulator.label, { exact: true }).waitFor();
+  const waitingCard = simulatorCards.nth(1);
+  await waitingCard.getByText('待启动 WDA', { exact: true }).waitFor();
+  assert.equal(await waitingCard.getByRole('button', { name: '重试 WDA', exact: true }).count(), 0);
+  await simulatorCards.last().getByText('未启动', { exact: true }).waitFor();
+  assert.deepEqual(await simulatorCards.locator('h3').allTextContents(), [readySimulator.label, bootedSimulator.label, stoppedSimulator.label]);
+  assert(await simulatorCards.last().getByRole('button', { name: '查看截图', exact: true }).isDisabled());
+  assert(await simulatorCards.last().getByRole('button', { name: '查看运行日志', exact: true }).isDisabled());
+  await waitingCard.getByRole('button', { name: '查看截图', exact: true }).click();
+  const screenshot = page.getByRole('img', { name: `实时截图 · ${bootedSimulator.label}` });
+  await screenshot.waitFor();
+  await screenshot.evaluate(image => image.decode());
+  await page.keyboard.press('Escape');
+  await screenshot.waitFor({ state: 'hidden' });
+  await waitingCard.getByRole('button', { name: '查看运行日志', exact: true }).click();
+  const logs = page.getByRole('dialog', { name: 'Simulator 运行日志' });
+  await logs.getByText('Simulator log fixture', { exact: true }).waitFor();
+  await logs.getByRole('button', { name: '关闭日志', exact: true }).click();
+  await page.getByRole('button', { name: '检测模拟器', exact: true }).and(page.locator(':enabled')).waitFor();
+  await app.evaluate((_, devices) => { globalThis.simulatorFixture = devices; }, [
+    { ...bootedSimulator, wdaStartup: 'starting' },
+    { ...readySimulator, state: 'offline' },
+    { ...stoppedSimulator, state: 'device', simulatorState: 'Booted' }
+  ]);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await simulatorCards.first().getByText(stoppedSimulator.label, { exact: true }).waitFor();
+  await simulatorCards.nth(1).getByText('正在启动 WDA…', { exact: true }).waitFor();
+  await simulatorCards.first().getByRole('button', { name: '关闭模拟器', exact: true }).click();
+  await simulatorCards.last().getByText(stoppedSimulator.label, { exact: true }).waitFor();
+  await simulatorCards.last().getByRole('button', { name: '启动模拟器', exact: true }).click();
+  await simulatorCards.first().getByText(stoppedSimulator.label, { exact: true }).waitFor();
+  await simulatorCards.first().getByText('已连接', { exact: true }).waitFor();
+  await app.evaluate((_, deviceId) => {
+    globalThis.simulatorFixture = globalThis.simulatorFixture.map(device => device.id === deviceId
+      ? { ...device, wdaStartup: 'failed' } : device);
+  }, bootedSimulator.id);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await simulatorCards.nth(1).getByText('WDA 启动失败', { exact: true }).waitFor();
+  await simulatorCards.nth(1).getByRole('button', { name: '重试 WDA', exact: true }).click();
+  await simulatorCards.filter({ hasText: bootedSimulator.label }).getByText('已连接', { exact: true }).waitFor();
+  assert.equal(await simulatorCards.count(), 3, 'shutting down a simulator retains its instance');
   assert.deepEqual(errors, []);
   console.log('Electron UI smoke passed: cases, service settings, UI comparison and export, version difference, MobSF security modes, sidebar navigation, Simulator .app, performance and stability.');
 } finally { await app.close(); await new Promise(resolve => { service.close(resolve); service.closeAllConnections(); }); }

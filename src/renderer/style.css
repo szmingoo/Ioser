@@ -59,6 +59,8 @@
 .installation-app code, .installation-app small { display: block; margin-top: 5px; font-size: 11px; color: #828092; }
 @media (max-width: 1250px) { .installation-actions { grid-template-columns: 1fr; } }
 .simulator-endpoint { display: block; margin-top: 8px; color: #828092; }
+.info-banner > .tag { flex-shrink: 0; white-space: nowrap; }
+.device-card-tools { margin-top: 12px; }
 
 
 .security-scope{font-size:11px;color:#957aa6;margin:16px 0;line-height:1.9}.security-scope summary{cursor:pointer;color:#87639c}.security-scope p{margin-top:10px}

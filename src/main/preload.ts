@@ -56,6 +56,7 @@ const api: Api = {
   devices: () => ipcRenderer.invoke('devices'),
   connect: (address, deviceId) => ipcRenderer.invoke('devices:connect', address, deviceId),
   bootSimulator: id => ipcRenderer.invoke('devices:boot', id),
+  shutdownSimulator: id => ipcRenderer.invoke('devices:shutdown', id),
   startWda: id => ipcRenderer.invoke('devices:wda', id),
   importApp: () => ipcRenderer.invoke('app:import'),
   installApp: (id, appPath) => ipcRenderer.invoke('app:install', id, appPath),
