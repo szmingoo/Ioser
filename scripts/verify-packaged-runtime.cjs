@@ -5,10 +5,15 @@ const path = require('node:path');
 async function checkRuntime() {
   const { createRequire } = require('node:module');
   const { isAbsolute, join, relative, sep } = require('node:path');
-  const { existsSync } = require('node:fs');
+  const { existsSync, statSync } = require('node:fs');
   const appRoot = process.argv[1];
+  const resources = process.argv[2];
   const entry = join(appRoot, 'dist', 'main.cjs');
   if (!existsSync(entry)) throw new Error(`找不到应用入口：${entry}`);
+  for (const relativePath of ['database/init.sql', 'reports/kea2-report.njk', 'webdriveragent/WebDriverAgent.xcodeproj/project.pbxproj', 'security-service/index.html', 'security-service/zap-setup.html']) {
+    const resource = statSync(join(resources, relativePath), { throwIfNoEntry: false });
+    if (!resource?.isFile() || !resource.size) throw new Error(`安装包缺少资源或文件为空：${relativePath}`);
+  }
   const fromApp = createRequire(entry);
   const modules = join(appRoot, 'node_modules');
   const bundled = (load, name) => {
@@ -41,7 +46,7 @@ function verify(executable, resources) {
   delete env.NODE_PATH;
   delete env.NODE_OPTIONS;
   delete env.ELECTRON_NO_ASAR;
-  const check = spawnSync(executable, ['-e', `(${checkRuntime.toString()})().catch(error => { console.error(error); process.exitCode = 1; });`, app], {
+  const check = spawnSync(executable, ['-e', `(${checkRuntime.toString()})().catch(error => { console.error(error); process.exitCode = 1; });`, app, resources], {
     cwd: resources, env, encoding: 'utf8', timeout: 30000, windowsHide: true
   });
   if (check.error || check.status !== 0) {
@@ -49,6 +54,36 @@ function verify(executable, resources) {
     throw new Error(`Ioser 包内运行时校验失败。请在目标架构的系统上执行 npm ci --include=optional 后重新打包。\n${detail || `退出码：${check.status}`}`);
   }
   console.log(check.stdout.trim());
+}
+
+async function verifyFirstLaunch(executablePath) {
+  const fs = require('node:fs/promises');
+  const { tmpdir } = require('node:os');
+  const { _electron } = require('playwright');
+  const workspace = await fs.mkdtemp(path.join(tmpdir(), 'ioser-first-launch-'));
+  const env = { ...process.env, IOSER_DATA_DIR: workspace };
+  delete env.ELECTRON_RUN_AS_NODE;
+  let application;
+  try {
+    application = await _electron.launch({ executablePath, args: [], env, timeout: 60000 });
+    const page = await application.firstWindow({ timeout: 30000 });
+    await page.getByRole('heading', { name: '测试用例', exact: true }).waitFor({ timeout: 30000 });
+    const prompt = await fs.readFile(path.join(workspace, 'prompts', 'test-cases.md'), 'utf8');
+    const expected = await fs.readFile(path.join(__dirname, '..', 'prompts', 'test-cases.md'), 'utf8');
+    if (!expected.trim() || prompt !== expected) throw new Error('首次启动写入的提示词与源码模板不一致。');
+    await application.close();
+    console.log('安装包首次启动成功，已验证默认提示词。');
+  } catch (error) {
+    const child = application?.process();
+    if (child?.pid && child.exitCode === null) {
+      // Playwright launches Electron through a shell on Windows.
+      if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true });
+      else child.kill('SIGKILL');
+    }
+    throw error;
+  } finally {
+    await fs.rm(workspace, { recursive: true, force: true, maxRetries: 3 });
+  }
 }
 
 module.exports = function afterPack({ appOutDir, packager, electronPlatformName }) {
@@ -62,8 +97,11 @@ module.exports = function afterPack({ appOutDir, packager, electronPlatformName 
 };
 
 if (require.main === module) {
-  const bundle = process.argv[2];
-  if (!bundle) throw new Error('用法：node scripts/verify-packaged-runtime.cjs <Ioser.app 的路径>');
-  const contents = path.resolve(bundle, 'Contents');
-  verify(path.join(contents, 'MacOS', 'Ioser'), path.join(contents, 'Resources'));
+  const target = process.argv[2];
+  if (!target) throw new Error('请指定安装包中的 Ioser.app 或 Ioser.exe。');
+  const isMacBundle = path.extname(target).toLowerCase() === '.app';
+  const executable = isMacBundle ? path.resolve(target, 'Contents', 'MacOS', 'Ioser') : path.resolve(target);
+  const resources = isMacBundle ? path.resolve(target, 'Contents', 'Resources') : path.join(path.dirname(executable), 'resources');
+  verify(executable, resources);
+  verifyFirstLaunch(executable).catch(error => { console.error(error); process.exitCode = 1; });
 }

@@ -32,6 +32,8 @@ import { findDevice, selectedDeviceIds } from '../shared/devices';
 import type { WorkspaceModel } from '../shared/model-config';
 import type { DatabaseConfig, LocalService, PackageOperationResult, SecurityRuntimeInput, Settings, TestCase, ZapScanInput } from '../shared/types';
 
+declare const IOSER_DEFAULT_PROMPT: string;
+
 app.setName('Ioser');
 let win: BrowserWindow;
 let store: Store;
@@ -53,6 +55,15 @@ let wdaManager: WdaManager;
 const importedApps = new Set<string>();
 const applicationChanges = new Set<string>();
 
+const appRoot = path.resolve(__dirname, '..');
+const resourcesRoot = path.resolve(process.resourcesPath);
+// Electron can be launched with an explicit app path. Detect the packaged
+// layout as well, since extraResources are siblings of app/ or app.asar.
+const packaged = app.isPackaged || (
+  path.relative(resourcesRoot, path.dirname(appRoot)) === '' && ['app', 'app.asar'].includes(path.basename(appRoot))
+);
+const resourceRoot = packaged ? resourcesRoot : appRoot;
+const securityResources = packaged ? path.join(resourceRoot, 'security-service') : resourceRoot;
 const dataPath = process.env.IOSER_DATA_DIR ? path.resolve(process.env.IOSER_DATA_DIR) : path.join(app.getPath('appData'), 'Ioser');
 const deviceDataPath = dataPath;
 const runtimePath = prepareRuntimeProfile(dataPath, app.getPath('userData'));
@@ -121,7 +132,7 @@ async function withDeployment<T>(service: LocalService, operation: () => Promise
 
 function deploymentPaths() {
   return {
-    resources: app.isPackaged ? path.join(process.resourcesPath, 'security-service') : path.join(__dirname, '..'),
+    resources: securityResources,
     directory: path.join(store.dataPath, 'local-services')
   };
 }
@@ -314,7 +325,7 @@ function registerIpc() {
     return selection.canceled ? null : securityScanner.importZapReport(selection.filePaths[0]);
   });
   handle('zap:setup-help', async () => {
-    const file = app.isPackaged ? path.join(process.resourcesPath, 'security-service', 'zap-setup.html') : path.join(__dirname, '..', 'docs', 'zap-setup.html');
+    const file = path.join(securityResources, packaged ? 'zap-setup.html' : 'docs/zap-setup.html');
     const error = await shell.openPath(file); if (error) throw new Error(error);
   });
   handle('security:config', config => {
@@ -325,7 +336,7 @@ function registerIpc() {
   handle('security:test', config => securityScanner.test(config));
   handle('security:deploy', () => deploySecurityService('mobsf'));
   handle('security:setup-help', async () => {
-    const file = app.isPackaged ? path.join(process.resourcesPath, 'security-service', 'index.html') : path.join(__dirname, '..', 'docs', 'mobsf-setup.html');
+    const file = path.join(securityResources, packaged ? 'index.html' : 'docs/mobsf-setup.html');
     const error = await shell.openPath(file); if (error) throw new Error(error);
   });
   handle('security:choose-app', async () => {
@@ -536,11 +547,11 @@ if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
   app.whenReady().then(async () => {
-    configureReportResources(app.isPackaged ? path.join(process.resourcesPath, 'reports') : path.join(__dirname, '..', 'assets', 'reports'));
+    configureReportResources(path.join(resourceRoot, packaged ? 'reports' : 'assets/reports'));
     if (process.platform === 'darwin') Menu.setApplicationMenu(Menu.buildFromTemplate([{ label: 'Ioser', submenu: [{ role: 'about' }, { type: 'separator' }, { role: 'quit' }] }, { role: 'editMenu' }, { role: 'windowMenu' }]));
     else Menu.setApplicationMenu(null);
-    store = new Store(dataPath, app.isPackaged ? path.join(process.resourcesPath, 'prompts', 'test-cases.md') : path.join(__dirname, '..', 'prompts', 'test-cases.md'));
-    database = new Database(store.dataPath, app.isPackaged ? path.join(process.resourcesPath, 'database', 'init.sql') : path.join(__dirname, '..', 'database', 'init.sql'));
+    store = new Store(dataPath, IOSER_DEFAULT_PROMPT);
+    database = new Database(store.dataPath, path.join(resourceRoot, 'database', 'init.sql'));
     if (database.config.enabled) try { await database.connect(); await refreshDatabase(); } catch { /* Show connection failure in the database configuration page. */ }
     win = new BrowserWindow({ width: 1440, height: 940, minWidth: 1120, minHeight: 720, title: 'Ioser · AI 测试工作台', backgroundColor: '#f5f6fa', webPreferences: { preload: path.join(__dirname, 'preload.cjs'), nodeIntegration: false, contextIsolation: true, sandbox: true } });
     performanceMonitor = new PerformanceMonitor(store.dataPath, deviceDataPath, update => { if (!win.isDestroyed()) win.webContents.send('performance:update', update); });
@@ -555,7 +566,7 @@ else {
         try { securityScanner.updateRuntime(update.session); } catch { /* A progress write failure must not interrupt WDA. */ }
       } else if (!win.isDestroyed()) win.webContents.send('stability:update', update);
     });
-    wdaManager = new WdaManager(dataPath, app.isPackaged ? path.join(process.resourcesPath, 'webdriveragent', 'WebDriverAgent.xcodeproj') : path.join(__dirname, '..', 'node_modules', 'appium-webdriveragent', 'WebDriverAgent.xcodeproj'));
+    wdaManager = new WdaManager(dataPath, path.join(resourceRoot, packaged ? 'webdriveragent' : 'node_modules/appium-webdriveragent', 'WebDriverAgent.xcodeproj'));
     stabilityRules = new StabilityRules(store.dataPath);
     runner = new Runner(store, deviceDataPath, path.join(__dirname, 'worker.cjs'), run => { if (!win.isDestroyed()) win.webContents.send('run:update', run); }, async run => {
       if (!database.config.enabled) return;

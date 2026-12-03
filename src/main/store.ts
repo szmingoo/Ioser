@@ -18,15 +18,15 @@ export class Store {
   modelMigration?: string;
   private legacyModelSettings = false;
   promptPath: string;
-  constructor(public dataPath: string, promptSource: string) {
+  constructor(public dataPath: string, defaultPrompt: string) {
     fs.mkdirSync(dataPath, { recursive: true });
     this.promptPath = path.join(dataPath, 'prompts', 'test-cases.md');
     fs.mkdirSync(path.dirname(this.promptPath), { recursive: true });
-    if (!fs.existsSync(this.promptPath)) fs.copyFileSync(promptSource, this.promptPath);
+    if (!fs.existsSync(this.promptPath)) atomicWrite(this.promptPath, defaultPrompt);
     else {
       const hash = createHash('sha256').update(fs.readFileSync(this.promptPath, 'utf8').replace(/\r\n/g, '\n').trim()).digest('hex');
       // Upgrade unchanged built-in prompts only; user-maintained Markdown stays intact.
-      if (['4c3b84da0c89e7f61db4e1b5834f82722455b6afc7dbc6c1296d0d9a453be7a0', 'bf114ff5b5a8fb8503f8c73ca57c0a79d75301ce331e38ca9fe9f25a845db881'].includes(hash)) fs.copyFileSync(promptSource, this.promptPath);
+      if (['4c3b84da0c89e7f61db4e1b5834f82722455b6afc7dbc6c1296d0d9a453be7a0', 'bf114ff5b5a8fb8503f8c73ca57c0a79d75301ce331e38ca9fe9f25a845db881'].includes(hash)) atomicWrite(this.promptPath, defaultPrompt);
     }
     const file = path.join(dataPath, 'workspace.json');
     if (fs.existsSync(file)) {

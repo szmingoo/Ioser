@@ -82,10 +82,6 @@
     ],
     "extraResources": [
       {
-        "from": "prompts",
-        "to": "prompts"
-      },
-      {
         "from": "database",
         "to": "database"
       },
