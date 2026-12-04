@@ -257,8 +257,8 @@ npm run pack
 
 默认按当前 Node 原生架构构建 DMG，输出到 `release/`：
 
-- Apple Silicon：`npm run pack:arm64` → `Ioser-1.0.0-mac-arm64.dmg`
-- Intel：`npm run pack:x64` → `Ioser-1.0.0-mac-x64.dmg`
+- Apple Silicon：`npm run pack:arm64` → `Ioser-1.0.3-mac-arm64.dmg`
+- Intel：`npm run pack:x64` → `Ioser-1.0.3-mac-x64.dmg`
 
 在对应架构的 Mac 上执行 `npm ci --include=optional` 安装依赖。打包时会用 Electron 检查包内的模块解析，
 并实际通过 `sharp` 读写 PNG。运行 `bash test-ios/build-and-verify.command --package-only` 可进一步挂载
