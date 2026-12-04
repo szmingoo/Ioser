@@ -28,6 +28,8 @@ const report = {
   permissions: { NSCameraUsageDescription: { status: 'dangerous', info: 'Camera', reason: 'Capture profile picture' } },
   secrets: ['suspected constant'], file_analysis: [{ issue: 'Plist Files', files: [{ file_path: 'Fixture.app/Info.plist' }] }], firebase_urls: []
 };
+const device = { id: '8818a1aa-1234-4567-abcd-0123456789ab', state: 'unconfigured', simulatorState: 'Booted', label: 'iOS Fixture' };
+const scanFixture = (scanner, config) => scanner.start(config, device, report.bundle_id, async () => appPath);
 const options = overrides => ({
   inspect: async file => { if (file !== appPath) throw new Error('请选择 .app'); return { app: { path: appPath, bundleId: report.bundle_id, architectures: ['arm64'] }, size: archive.length }; },
   prepare: async (_file, folder, _selected, signal) => { signal.throwIfAborted(); const target = path.join(folder, 'input', 'input.ipa'); await fs.promises.mkdir(path.dirname(target)); await fs.promises.writeFile(target, archive); return target; },
@@ -87,22 +89,16 @@ test('HTTP upload/scan/report, first scan vs rescan, original data preservation 
   try {
     const scanner = new SecurityScanner(dataPath, update => events.push(update), options());
     assert.match(await scanner.test(service.config), /连接成功/);
-    await assert.rejects(scanner.select(path.join(root, 'invalid.ipa')), /\.app/);
-    const selected = await scanner.select(appPath);
-    const state = scanner.state(); assert.equal(state.selectedApp.id, selected.id);
-    assert.equal('file' in state.selectedApp, false, 'navigation state exposes only the selected app metadata');
-    state.selectedApp.architectures.push('external-mutation');
-    await scanner.test(service.config);
-    assert.equal(scanner.state().selectedApp.id, selected.id, 'loading or testing connection configuration preserves the selection');
-    assert.deepEqual(scanner.state().selectedApp.architectures, ['arm64']);
     for (let n = 0; n < 2; n++) {
-      const started = scanner.start(selected.id, service.config);
-      assert.throws(() => scanner.start(selected.id, service.config), /正在进行/);
+      const started = scanFixture(scanner, service.config);
+      assert.throws(() => scanFixture(scanner, service.config), /正在进行/);
       await until(() => !scanner.active);
       const result = scanner.read(started.id);
       assert.equal(result.status, 'completed', result.error); assert(result.reportReady && result.pdfReady);
       assert.equal(result.counts.high, 1); assert.equal(result.findingCount, 11);
       assert.equal(result.versionName, '1.0'); assert.equal(result.packageName, report.bundle_id);
+      assert.equal(result.deviceId, device.id); assert.equal(result.deviceLabel, device.label);
+      assert.equal(result.runtime, undefined);
       assert.equal(result.inputKind, 'simulator-app'); assert(result.scopeNotes.length >= 3);
       assert(!result.logs.join('\n').includes('test-secret'));
       const html = fs.readFileSync(scanner.report(started.id, 'html'), 'utf8');
@@ -124,7 +120,7 @@ test('authentication, wrong upload type/hash, wrong Bundle ID, server errors and
     const service = await fixture(mode);
     try {
       const scanner = new SecurityScanner(path.join(root, mode), () => {}, options());
-      const selected = await scanner.select(appPath), record = scanner.start(selected.id, service.config);
+      const record = scanFixture(scanner, service.config);
       await until(() => !scanner.active);
       const result = scanner.read(record.id); assert.equal(result.status, 'failed', mode); assert(!result.error.includes('test-secret')); assert(!result.reportReady);
       assert(!service.calls.some(item => item.endpoint === 'leak'));
@@ -133,74 +129,45 @@ test('authentication, wrong upload type/hash, wrong Bundle ID, server errors and
   }
 });
 
-test('combined scan keeps a completed static report when the runtime check is stopped', async () => {
+test('cancel while locating the installed app releases the simulator before sending anything', async () => {
   const service = await fixture();
-  const data = path.join(root, 'combined-stop');
-  const device = { id: '8818a1aa-1234-4567-abcd-0123456789ab', state: 'device', label: 'iOS Fixture' };
-  const runtime = { id: 'baac5bad-f4be-4403-8da3-c26683e93201', purpose: 'security', deviceId: device.id, packageName: report.bundle_id, status: 'running', steps: 7, crashCount: 1, anrCount: 0, ruleFailures: 0, ruleErrors: 0, reportReady: false };
-  const scanner = new SecurityScanner(data, () => {}, options());
+  const scanner = new SecurityScanner(path.join(root, 'cancel-before-snapshot'), () => {}, options());
   try {
-    const record = scanner.startCombined(service.config, device, report.bundle_id, {
-      resolveApp: async () => appPath,
-      explore: signal => new Promise(resolve => {
-        scanner.updateRuntime(runtime);
-        signal.addEventListener('abort', () => resolve({ ...runtime, status: 'stopped', reportReady: true }), { once: true });
-      })
-    });
-    assert.equal(scanner.activeRuntimeDeviceId, device.id);
-    await until(() => scanner.read(record.id).runtime?.result?.steps === 7);
-    assert(!fs.existsSync(path.join(data, 'security/scans', record.id, 'input')));
-    assert(scanner.read(record.id).pdfReady);
+    const record = scanner.start(service.config, device, report.bundle_id, signal => new Promise((resolve, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    }));
+    assert.equal(scanner.preparingDeviceId, device.id);
     const cancelled = await scanner.cancel(record.id);
     assert.equal(cancelled.status, 'cancelled');
-    assert.equal(cancelled.runtime.result.status, 'stopped');
-    assert(cancelled.runtime.result.reportReady);
-    assert(fs.existsSync(scanner.report(record.id, 'html')));
-    assert.equal(scanner.activeRuntimeDeviceId, undefined);
-    assert.deepEqual(new SecurityScanner(data, () => {}).read(record.id), cancelled);
+    assert.equal(scanner.preparingDeviceId, undefined);
+    assert.equal(service.calls.length, 0);
   } finally { await scanner.close(); await service.close(); }
 });
 
-test('combined scan preserves runtime results after MobSF fails and skips runtime if cancelled during static analysis', async () => {
-  for (const mode of ['error', 'hang']) {
-    const service = await fixture(mode);
-    const device = { id: '8818a1aa-1234-4567-abcd-0123456789ab', state: 'device', label: 'iOS Fixture' };
-    const scanner = new SecurityScanner(path.join(root, 'combined-' + mode), () => {}, options());
-    let explored = false;
-    try {
-      const { id } = scanner.startCombined(service.config, device, report.bundle_id, {
-        resolveApp: async () => appPath,
-        explore: async () => {
-          explored = true;
-          return { purpose: 'security', id: 'f9d4593e-fa59-4c5f-ab71-e1dbd111b2f4', deviceId: device.id, packageName: report.bundle_id, status: 'completed', steps: 3, crashCount: 0, anrCount: 0, ruleFailures: 0, ruleErrors: 0, reportReady: true };
-        }
-      });
-      if (mode === 'hang') {
-        await until(() => scanner.read(id).phase === 'scanning');
-        assert.equal((await scanner.cancel(id)).status, 'cancelled');
-        assert.equal(explored, false);
-      } else {
-        await until(() => !scanner.active);
-        const result = scanner.read(id);
-        assert.equal(result.status, 'partial');
-        assert.match(result.staticError, /engine error/);
-        assert.doesNotMatch(result.staticError, /test-secret/);
-        assert.equal(result.runtime.result.status, 'completed');
-        assert(result.runtime.result.reportReady);
-        assert(!result.reportReady);
-      }
-    } finally { await scanner.close(); await service.close(); }
-  }
+test('a missing or mismatched installed app fails before the static upload', async () => {
+  const service = await fixture();
+  const scanner = new SecurityScanner(path.join(root, 'invalid-installed-app'), () => {}, options());
+  try {
+    const missing = scanner.start(service.config, device, report.bundle_id, async () => { throw new Error('app not installed'); });
+    await until(() => !scanner.active);
+    assert.equal(scanner.read(missing.id).status, 'failed');
+    assert.match(scanner.read(missing.id).error, /app not installed/);
+    const mismatch = scanner.start(service.config, device, 'com.example.other', async () => appPath);
+    await until(() => !scanner.active);
+    assert.equal(scanner.read(mismatch.id).status, 'failed');
+    assert.match(scanner.read(mismatch.id).error, /Bundle ID/);
+    assert.equal(service.calls.length, 0);
+  } finally { await scanner.close(); await service.close(); }
 });
 
 test('response body timeout and cancellation stop local waiting, freeze records and clear temporary inputs', async () => {
   const service = await fixture('hang');
   try {
     const scanner = new SecurityScanner(path.join(root, 'timeout'), () => {}, options({ scanTimeout: 100, pollMs: 20 }));
-    const selected = await scanner.select(appPath), first = scanner.start(selected.id, service.config);
+    const first = scanFixture(scanner, service.config);
     await until(() => !scanner.active);
     assert.equal(scanner.read(first.id).status, 'failed'); assert.match(scanner.read(first.id).error, /超时/);
-    const next = scanner.start(selected.id, service.config); await until(() => scanner.read(next.id).phase === 'scanning');
+    const next = scanFixture(scanner, service.config); await until(() => scanner.read(next.id).phase === 'scanning');
     const cancelled = await scanner.cancel(next.id); assert.equal(cancelled.status, 'cancelled'); assert(!scanner.active);
     await new Promise(resolve => setTimeout(resolve, 60)); assert.deepEqual(scanner.read(next.id), cancelled);
     assert(!fs.existsSync(path.join(root, 'timeout/security/scans', next.id, 'input')));
@@ -212,7 +179,7 @@ test('async task completion and PDF failure retain HTML and original JSON', asyn
     const service = await fixture(mode);
     try {
       const scanner = new SecurityScanner(path.join(root, mode), () => {}, options());
-      const selected = await scanner.select(appPath), record = scanner.start(selected.id, service.config);
+      const record = scanFixture(scanner, service.config);
       await until(() => !scanner.active);
       const result = scanner.read(record.id); assert.equal(result.status, 'completed', result.error); assert(result.reportReady);
       if (mode === 'bad-pdf') { assert(!result.pdfReady); assert(result.reportWarning); }

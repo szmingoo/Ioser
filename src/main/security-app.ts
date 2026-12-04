@@ -3,7 +3,6 @@ import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { inspectApp } from './apps';
 import { command, requireMac } from './native';
-import type { SecurityApp } from '../shared/types';
 
 export const securityScopeNotes = [
   '扫描对象为 iOS Simulator .app；结果仅适用于本次构建，不代表真机或 App Store 发布包的安全结论。',
@@ -62,7 +61,7 @@ export async function inspectSecurityApp(file: string, signal?: AbortSignal) {
   return { app, size };
 }
 
-export async function prepareSecurityApp(file: string, folder: string, selected: SecurityApp, signal: AbortSignal) {
+export async function prepareSecurityApp(file: string, folder: string, selected: { name: string; bundleId: string; architectures: string[] }, signal: AbortSignal) {
   const staging = path.join(folder, 'input'), payload = path.join(staging, 'Payload');
   await fs.promises.mkdir(payload, { recursive: true });
   // MobSF's Payload scanner recognizes the lowercase .app suffix.

@@ -2,10 +2,10 @@ import type { RegressionApi } from './regression';
 import type { AppDiffApi } from './app-version-diff';
 import type { StabilityLoopEvidence, StabilityLoopInput, StabilityLoopRecord } from './stability-loop';
 export interface TestCase { id: number; name: string; steps: string; expected: string }
-import type { WorkspaceModel } from './model-config';
+import type { LmStudioStartResult, ModelKind, WorkspaceModel } from './model-config';
 
 export interface ModelConfig { baseUrl: string; model: string; apiKey: string }
-export interface Settings { model: WorkspaceModel; caseTimeout: number; continueOnFailure: boolean; packageName: string; maxConcurrency: number }
+export interface Settings { model: WorkspaceModel; textModel?: WorkspaceModel; caseTimeout: number; continueOnFailure: boolean; packageName: string; maxConcurrency: number }
 export interface Device { id: string; state: string; label: string; aliases?: string[]; simulatorState?: string; wdaUrl?: string; wdaStartup?: 'starting' | 'failed'; modelIdentifier?: string }
 export interface SimulatorApp { path: string; bundleId: string; name: string; version: string; minimumOS?: string; architectures: string[] }
 export type DeviceLogBuffer = 'recent' | 'crash';
@@ -59,16 +59,16 @@ export interface VisualComparison {
 }
 export interface FigmaCoverageProgress { total: number; covered: number; review: number; pending: number; unavailable: number }
 export interface SecurityConfig { baseUrl: string; apiKey: string }
-export interface SecurityRuntimeInput { deviceId: string; packageName: string; options: StabilityOptions }
+export interface SecurityScanInput { deviceId: string; packageName: string }
 export type SecurityRuntimeResult = Pick<StabilitySummary, 'id' | 'status' | 'steps' | 'stateCount' | 'crashCount' | 'anrCount' | 'ruleFailures' | 'ruleErrors' | 'finishReason' | 'figmaCoverage' | 'reportReady' | 'error'>;
 export type LocalService = 'postgres' | 'mobsf' | 'minio';
-export interface SecurityApp { id: string; name: string; size: number; bundleId: string; architectures: string[] }
 export type SecuritySeverity = 'high' | 'warning' | 'low' | 'info' | 'secure' | 'unknown';
 export interface SecurityFinding { id: string; category: string; severity: SecuritySeverity; title: string; description: string; evidence: string[]; references: string[] }
 export interface SecurityScan {
   id: string; fileName: string; size: number; startedAt: string; finishedAt?: string;
   status: 'running' | 'completed' | 'partial' | 'failed' | 'cancelled' | 'interrupted';
   phase: 'preparing' | 'uploading' | 'scanning' | 'reporting' | 'exploring' | 'finished';
+  deviceId?: string; deviceLabel?: string;
   runtime?: { deviceId: string; deviceLabel: string; result?: SecurityRuntimeResult; error?: string };
   staticError?: string;
   serviceUrl: string; hash?: string; packageName?: string; appName?: string; versionName?: string;
@@ -76,7 +76,7 @@ export interface SecurityScan {
   error?: string; reportWarning?: string; inputKind?: 'simulator-app'; architectures?: string[]; scopeNotes?: string[];
 }
 export interface SecurityScanDetail extends SecurityScan { findings: SecurityFinding[]; logs: string[] }
-export interface SecurityState { config: SecurityConfig; credentialWarning?: string; selectedApp?: SecurityApp; activeId?: string; scans: SecurityScan[] }
+export interface SecurityState { config: SecurityConfig; credentialWarning?: string; activeId?: string; scans: SecurityScan[] }
 export interface PerformancePoint { at: number; elapsedMs: number; cpuPercent: number | null; memoryPercent: number; memoryPssMb: number; processCount: number; processIdentities?: string[] }
 export interface PerformanceSummary { id: string; deviceId: string; deviceLabel: string; packageName: string; startedAt: string; stoppedAt?: string; status: 'running' | 'completed' | 'failed' | 'interrupted'; intervalMs: number; cpuMethod?: 'interval'; sampleCount: number; sampleFailures?: number; lastSample?: PerformancePoint; peakCpuPercent: number | null; peakMemoryPercent: number | null; peakMemoryPssMb: number | null; error?: string }
 export interface PerformanceSession extends PerformanceSummary { samples: PerformancePoint[] }
@@ -128,8 +128,9 @@ export interface Api extends RegressionApi, AppDiffApi {
   importCases(): Promise<TestCase[] | null>;
   exportCases(cases: TestCase[], format: 'json' | 'md'): Promise<string | null>;
   saveSettings(settings: Settings): Promise<Settings>;
-  testModel(config: WorkspaceModel): Promise<string>;
-  listModels(config: WorkspaceModel): Promise<ModelList>;
+  testModel(config: WorkspaceModel, kind?: ModelKind): Promise<string>;
+  listModels(config: WorkspaceModel, kind?: ModelKind): Promise<ModelList>;
+  startLmStudioModel(config: WorkspaceModel, kind: ModelKind): Promise<LmStudioStartResult>;
   savePrompt(prompt: string): Promise<string>;
   openPrompt(): Promise<void>;
   devices(): Promise<Device[]>;
@@ -151,9 +152,7 @@ export interface Api extends RegressionApi, AppDiffApi {
   securityTest(config: SecurityConfig): Promise<string>;
   securityDeploy(): Promise<SecurityConfig>;
   securitySetupHelp(): Promise<void>;
-  securityChooseApp(): Promise<SecurityApp | null>;
-  securityStart(appId: string): Promise<SecurityScanDetail>;
-  securityStartCombined(input: SecurityRuntimeInput): Promise<SecurityScanDetail>;
+  securityStart(input: SecurityScanInput): Promise<SecurityScanDetail>;
   securityRead(id: string): Promise<SecurityScanDetail>;
   securityCancel(id: string): Promise<SecurityScanDetail>;
   securityReport(id: string, format: 'html' | 'pdf'): Promise<void>;

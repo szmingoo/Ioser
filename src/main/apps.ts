@@ -25,15 +25,15 @@ export function parseInstalledApplications(value: unknown, userOnly = false): In
   return applications;
 }
 
-export async function listInstalledApplications(deviceId: string, userOnly = false) {
+export async function listInstalledApplications(deviceId: string, userOnly = false, signal?: AbortSignal) {
   validateSimulatorId(deviceId);
-  const output = await xcrun(['simctl', 'listapps', deviceId]);
+  const output = await xcrun(['simctl', 'listapps', deviceId], 15000, signal);
   // CoreSimulator returns an OpenStep plist rather than JSON.
   const directory = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'ioser-apps-'));
   try {
     const file = path.join(directory, 'apps.plist');
     await fs.promises.writeFile(file, output);
-    return parseInstalledApplications(JSON.parse(await command('/usr/bin/plutil', ['-convert', 'json', '-o', '-', file])), userOnly);
+    return parseInstalledApplications(JSON.parse(await command('/usr/bin/plutil', ['-convert', 'json', '-o', '-', file], 15000, signal)), userOnly);
   } finally { await fs.promises.rm(directory, { recursive: true, force: true }); }
 }
 

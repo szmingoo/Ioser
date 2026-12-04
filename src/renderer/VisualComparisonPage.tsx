@@ -204,7 +204,7 @@ export function VisualComparisonPage({ cases, devices, preferredDevices, preferr
     finally { setPending(false); }
   }
   return <>
-    <div className="page-heading"><div><h1>UI 对比</h1><p>执行测试用例，将结束时的设备截图与 Figma 画板对比。</p></div>
+    <div className="page-heading"><div><h1>页面对比</h1><p>执行测试用例，将结束时的设备截图与 Figma 画板对比。</p></div>
       <div className="button-group">
         <button className="button" aria-expanded={historyOpen} aria-controls="visual-history" onClick={() => {
           setHistoryOpen(!historyOpen);
@@ -246,7 +246,7 @@ export function VisualComparisonPage({ cases, devices, preferredDevices, preferr
     {error && <p className="error-banner" role="alert">{error}</p>}
     {historyOpen && <section className="config-card visual-history" id="visual-history" aria-labelledby="visual-history-title">
       <header><h2 id="visual-history-title">历史记录</h2></header>
-      {!recordsLoaded ? <p role="status">正在读取历史记录…</p> : !records.length ? <p>暂无 UI 对比记录。</p> : <>
+      {!recordsLoaded ? <p role="status">正在读取历史记录…</p> : !records.length ? <p>暂无页面对比记录。</p> : <>
         <div className="visual-history-table"><table>
           <thead><tr><th scope="col">测试时间</th><th scope="col">用例</th><th scope="col">设备</th><th scope="col">Figma 画板</th><th scope="col">状态</th><th scope="col">像素差异</th><th scope="col">操作</th></tr></thead>
           <tbody>{records.slice(visibleHistoryPage * historyPageSize, (visibleHistoryPage + 1) * historyPageSize).map(record => {

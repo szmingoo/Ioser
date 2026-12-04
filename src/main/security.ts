@@ -1,7 +1,7 @@
 import fs, { openAsBlob } from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import type { Device, SecurityApp, SecurityConfig, SecurityFinding, SecurityScan, SecurityScanDetail, SecuritySeverity, StabilitySummary } from '../shared/types';
+import type { Device, SecurityConfig, SecurityFinding, SecurityScan, SecurityScanDetail, SecuritySeverity } from '../shared/types';
 
 const validId = (id: string) => typeof id === 'string' && /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(id);
 const counts = (): SecurityScan['counts'] => ({ high: 0, warning: 0, info: 0, secure: 0, unknown: 0 });
@@ -22,16 +22,12 @@ export function validateSecurityConfig(input: SecurityConfig, requireKey = true)
 }
 
 export class MobSFRequestError extends Error { constructor(message: string, readonly status?: number) { super(message); } }
-type Active = { record: SecurityScan; controller: AbortController; done?: Promise<void>; timer?: ReturnType<typeof setInterval>; polling: boolean; seen: Set<string>; config: SecurityConfig; runtimeUpdateAt?: number };
-type RuntimeStages = {
-  resolveApp(signal: AbortSignal): Promise<string>;
-  explore(signal: AbortSignal): Promise<StabilitySummary>;
-};
+type Active = { record: SecurityScan; controller: AbortController; done?: Promise<void>; timer?: ReturnType<typeof setInterval>; polling: boolean; seen: Set<string>; config: SecurityConfig };
+type SelectedApp = { file: string; name: string; bundleId: string; architectures: string[] };
 type Options = { fetch?: typeof fetch; requestTimeout?: number; scanTimeout?: number; pollMs?: number; inspect?: typeof inspectSecurityApp; prepare?: typeof prepareSecurityApp };
 export class SecurityScanner {
   private directory: string;
   private records = new Map<string, SecurityScan>();
-  private selected?: SecurityApp & { file: string };
   private current?: Active;
   private fetcher: typeof fetch;
   constructor(dataPath: string, private notify: (record: SecurityScanDetail) => void, private options: Options = {}) {
@@ -54,21 +50,9 @@ export class SecurityScanner {
     }
   }
   get active() { return Boolean(this.current); }
-  get activeRuntimeDeviceId() { return this.current?.record.runtime?.deviceId; }
+  get preparingDeviceId() { return this.current?.record.phase === 'preparing' ? this.current.record.deviceId : undefined; }
   state() {
-    const selectedApp = this.selected ? { id: this.selected.id, name: this.selected.name, size: this.selected.size, bundleId: this.selected.bundleId, architectures: [...this.selected.architectures] } : undefined;
-    return { activeId: this.current?.record.id, scans: [...this.records.values()].sort((a, b) => b.startedAt.localeCompare(a.startedAt)).map(record => structuredClone(record)), selectedApp };
-  }
-  async select(file: string): Promise<SecurityApp> {
-    if (this.current) throw new Error('扫描正在进行，请等待结束或取消等待。');
-    const { file: appPath, ...selected } = await this.inspect(file);
-    if (this.current) throw new Error('扫描正在进行，请等待结束或取消等待。');
-    this.selected = { ...selected, file: appPath };
-    return structuredClone(selected);
-  }
-  private async inspect(file: string, signal?: AbortSignal) {
-    const { app, size } = await (this.options.inspect || inspectSecurityApp)(file, signal);
-    return { id: randomUUID(), name: path.basename(app.path), size, bundleId: app.bundleId, architectures: app.architectures, file: app.path };
+    return { activeId: this.current?.record.id, scans: [...this.records.values()].sort((a, b) => b.startedAt.localeCompare(a.startedAt)).map(record => structuredClone(record)) };
   }
   read(id: string): SecurityScanDetail {
     const record = this.record(id), folder = this.folder(id);
@@ -84,43 +68,14 @@ export class SecurityScanner {
     if (!Array.isArray(reply.content) || typeof reply.count !== 'number') throw new Error('服务响应不是 MobSF 静态扫描 API，请检查服务地址。');
     return 'MobSF 连接成功，API Key 验证通过。';
   }
-  start(appId: string, input: SecurityConfig) {
-    if (!this.selected || this.selected.id !== appId) throw new Error('请重新选择要扫描的 Simulator .app。');
-    const selected = this.selected;
-    return this.startMobSF(input, selected, () => Promise.resolve(selected));
-  }
-  startCombined(input: SecurityConfig, device: Device, packageName: string, stages: RuntimeStages) {
-    return this.startMobSF(input, { bundleId: packageName, name: packageName + '.app' }, async signal => {
-      const selected = await this.inspect(await stages.resolveApp(signal), signal);
-      if (selected.bundleId !== packageName) throw new Error('Simulator 返回的 .app 与所选 Bundle ID 不一致。');
-      return selected;
-    }, { device, explore: stages.explore });
-  }
-  updateRuntime(summary: StabilitySummary) {
-    const active = this.current, runtime = active?.record.runtime;
-    if (!active || !runtime || active.record.phase !== 'exploring' || summary.purpose !== 'security' ||
-        summary.deviceId !== runtime.deviceId || summary.packageName !== active.record.packageName ||
-        (runtime.result && summary.id !== runtime.result.id)) return;
-    const { id, status, steps, stateCount, crashCount, anrCount, ruleFailures, ruleErrors, finishReason, figmaCoverage, reportReady, error } = summary;
-    const changedState = status !== runtime.result?.status;
-    runtime.result = { id, status, steps, crashCount, anrCount, ruleFailures, ruleErrors, reportReady,
-      ...(stateCount !== undefined && { stateCount }), ...(finishReason && { finishReason }),
-      ...(figmaCoverage && { figmaCoverage }), ...(error && { error: this.clean(active, error) }) };
-    const now = Date.now();
-    if (!changedState && now - (active.runtimeUpdateAt ?? 0) < 1000) return;
-    active.runtimeUpdateAt = now;
-    this.publish(active);
-  }
-  private startMobSF(input: SecurityConfig, source: Pick<SecurityApp, 'bundleId' | 'name'> & Partial<Pick<SecurityApp, 'size' | 'architectures'>>, select: (signal: AbortSignal) => Promise<SecurityApp & { file: string }>, runtimeStage?: { device: Device; explore: RuntimeStages['explore'] }) {
+  start(input: SecurityConfig, device: Device, packageName: string, resolveApp: (signal: AbortSignal) => Promise<string>) {
     if (this.current) throw new Error('已有安全扫描正在进行，请等待结束或取消等待。');
     const config = validateSecurityConfig(input);
-    const runtime: SecurityScan['runtime'] = runtimeStage && { deviceId: runtimeStage.device.id, deviceLabel: runtimeStage.device.label };
     const record: SecurityScan = {
-      id: randomUUID(), fileName: source.name, size: source.size ?? 0, packageName: source.bundleId,
+      id: randomUUID(), fileName: packageName + '.app', size: 0, packageName, deviceId: device.id, deviceLabel: device.label,
       startedAt: new Date().toISOString(), status: 'running', phase: 'preparing', serviceUrl: config.baseUrl,
       counts: counts(), findingCount: 0, reportReady: false, pdfReady: false, inputKind: 'simulator-app',
-      scopeNotes: [...securityScopeNotes], ...(source.architectures && { architectures: [...source.architectures] }),
-      ...(runtime && { runtime })
+      scopeNotes: [...securityScopeNotes]
     };
     fs.mkdirSync(path.join(this.directory, record.id)); this.records.set(record.id, record);
     const active: Active = { record, controller: new AbortController(), polling: false, seen: new Set(), config }; this.current = active;
@@ -132,42 +87,25 @@ export class SecurityScanner {
     };
     const run = async () => {
       try {
-        const selected = await select(signal); signal.throwIfAborted();
-        Object.assign(record, { fileName: selected.name, size: selected.size, architectures: [...selected.architectures] });
-        await this.runStatic(active, selected);
-      } catch (error) {
+        const file = await resolveApp(signal);
         signal.throwIfAborted();
-        if (!runtime) throw error;
-        record.staticError = this.clean(active, error instanceof Error ? error.message : String(error));
-        this.log(active, 'MobSF 静态分析失败。' + record.staticError);
+        const { app, size } = await (this.options.inspect || inspectSecurityApp)(file, signal);
+        signal.throwIfAborted();
+        if (app.bundleId !== packageName) throw new Error('Simulator 返回的 .app 与所选 Bundle ID 不一致。');
+        const selected = { file: app.path, name: path.basename(app.path), bundleId: app.bundleId, architectures: app.architectures };
+        Object.assign(record, { fileName: selected.name, size, architectures: [...selected.architectures] });
+        await this.runStatic(active, selected);
       } finally {
         clearInterval(active.timer);
         cleanup();
       }
       signal.throwIfAborted();
-      if (runtime && runtimeStage) {
-        record.phase = 'exploring';
-        this.log(active, '正在运行 WDA Explorer，检查应用退出、超时及规则结果…');
-        this.publish(active);
-        try {
-          const result = await runtimeStage.explore(signal);
-          this.updateRuntime(result);
-          signal.throwIfAborted();
-          if (result.status !== 'completed') runtime.error = runtime.result?.error || '运行检查未完成。';
-        } catch (error) {
-          signal.throwIfAborted();
-          runtime.error = this.clean(active, error instanceof Error ? error.message : String(error));
-        }
-        if (runtime.error) this.log(active, 'WDA 运行检查失败。' + runtime.error);
-      }
-      const outcomes = [!record.staticError, !runtime?.error];
-      record.status = outcomes.every(Boolean) ? 'completed' : outcomes.some(Boolean) ? 'partial' : 'failed';
-      if (record.status === 'completed') this.log(active, '安全扫描完成，结果和报告已保存在本机。');
-      else if (record.status === 'partial') this.log(active, '部分阶段完成，已完成的结果和报告已保存在本机。');
+      record.status = 'completed';
+      this.log(active, '安全扫描完成，结果和报告已保存在本机。');
     };
     active.done = run().catch(error => {
       record.status = signal.aborted ? 'cancelled' : 'failed';
-      record.error = signal.aborted ? record.phase === 'exploring' ? '已停止运行检查，已生成的报告仍可查看。' : '已取消本机等待；MobSF 服务端可能继续分析。' : this.clean(active, error.message || String(error));
+      record.error = signal.aborted ? record.phase === 'preparing' ? '已取消扫描。' : '已取消本机等待，MobSF 服务端可能继续分析。' : this.clean(active, error instanceof Error ? error.message : String(error));
       this.log(active, record.error);
     }).finally(() => {
       active.controller.abort(); record.phase = 'finished'; record.finishedAt = new Date().toISOString();
@@ -185,7 +123,7 @@ export class SecurityScanner {
     if (!fs.existsSync(file)) throw new Error('本地报告文件不存在。');
     return file;
   }
-  private async runStatic(active: Active, selected: SecurityApp & { file: string }) {
+  private async runStatic(active: Active, selected: SelectedApp) {
     const { record, config, controller } = active, signal = controller.signal, folder = this.folder(record.id);
     this.log(active, '正在准备 Simulator .app 文件…');
     const snapshot = await (this.options.prepare || prepareSecurityApp)(selected.file, folder, selected, signal); signal.throwIfAborted();

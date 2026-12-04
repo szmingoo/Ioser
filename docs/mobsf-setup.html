@@ -3,8 +3,8 @@
 <h1>Ioser · MobSF 安全扫描</h1><p>支持 Intel 与 Apple Silicon Mac。启动 Docker Desktop，在“项目设置 → MobSF 连接配置”点击“部署环境”。连接验证成功后，Ioser 会自动填写并加密保存地址和 API Key。首次部署会下载官方镜像。</p>
 <h2>使用终端部署已安装的 Ioser</h2><pre>sh "/Applications/Ioser.app/Contents/Resources/security-service/scripts/setup-mobsf.sh"</pre><p>如果 Ioser 安装在其他目录，请替换上面的应用路径。</p>
 <h2>从源码运行</h2><pre>npm run setup:security</pre>
-<h2>开始扫描</h2><ol><li>默认地址为 <code>http://127.0.0.1:18001</code>，仅监听本机，独立于 Androider 的服务。</li><li>进入“项目设置 → MobSF 连接配置”，本机凭据自动导入并使用系统凭据加密保存。点击“保存并测试连接”。</li><li>返回“安全扫描”，选择使用 <code>iphonesimulator</code> SDK 构建的 <code>.app</code>，点击“开始扫描”。无需启动 Simulator 或 WDA。</li><li>扫描完成后可按风险级别筛选、搜索证据、查看 HTML、打开原始 MobSF PDF、导出 JSON / PDF。PDF 失败时 HTML 与 JSON 仍保留。</li></ol>
-<h2>扫描范围</h2><p>Ioser 自动把 .app 的副本放入临时 Payload 归档，提交 MobSF 的 iOS 静态分析 API，完成或取消后清理本机临时输入，不修改原 .app。没有新增 IPA、真机或源代码 ZIP 导入入口。允许扫描任一 Simulator 架构，不要求它能在当前 Mac 上运行。</p><p>检查包含 Info.plist、ATS、隐私权限、Mach-O、防护特征、内嵌库及疑似敏感信息。模拟器签名、加密、描述文件与发布包不同，相关发现显示为待确认。原始 MobSF PDF 保留其原始评级，应结合 Ioser 的适用范围说明阅读。部分多架构检查只覆盖默认切片。没有源代码的规则和动态行为未检测；不将 WDA 探索算作 MobSF 动态安全测试。</p>
+<h2>开始扫描</h2><ol><li>默认地址为 <code>http://127.0.0.1:18001</code>，仅监听本机，独立于 Androider 的服务。</li><li>进入“项目设置 → MobSF 连接配置”，本机凭据自动导入并使用系统凭据加密保存。点击“保存并测试连接”。</li><li>返回“安全扫描”，选择已启动的 iOS Simulator 和其中已安装的应用，点击“开始扫描”。Ioser 自动读取应用包并提交 MobSF。</li><li>扫描完成后可按风险级别筛选、搜索证据、查看 HTML、打开原始 MobSF PDF、导出 JSON / PDF。PDF 失败时 HTML 与 JSON 仍保留。</li></ol>
+<h2>扫描范围</h2><p>Ioser 自动把 .app 的副本放入临时 Payload 归档，提交 MobSF 的 iOS 静态分析 API，完成或取消后清理本机临时输入，不修改原 .app。没有新增 IPA、真机或源代码 ZIP 导入入口。扫描范围以所选模拟器中安装的构建为准。</p><p>检查包含 Info.plist、ATS、隐私权限、Mach-O、防护特征、内嵌库及疑似敏感信息。模拟器签名、加密、描述文件与发布包不同，相关发现显示为待确认。原始 MobSF PDF 保留其原始评级，应结合 Ioser 的适用范围说明阅读。部分多架构检查只覆盖默认切片。结果涵盖静态规则和已提交的构建。</p>
 <h2>凭据、数据与停止</h2><p>命令行部署时，凭据位于 <code>~/Library/Application Support/Ioser/mobsf-service.env</code>，权限为 600；扫描历史位于同目录的 <code>security/scans</code>。Docker 数据独立保存于 <code>ioser-security_ioser-mobsf-data</code> 卷，MobSF 会保留收到的归档及分析数据。更换电脑后需要重新配置 API Key。</p><pre>docker stop ioser-mobsf
 docker start ioser-mobsf
 docker logs --tail 100 ioser-mobsf</pre><p>“取消等待”停止本机请求与结果接收，MobSF 服务端分析可能继续。切换页面不影响扫描；退出 Ioser 后本机等待终止。</p>

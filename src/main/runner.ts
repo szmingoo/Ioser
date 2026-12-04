@@ -39,7 +39,8 @@ export class Runner {
     const run: Run = { id: randomUUID(), kind, startedAt: new Date().toISOString(), deviceIds, status: 'running', results: deviceIds.flatMap(deviceId => cases.map(c => ({ ...c, deviceId, status: 'pending' as const }))), logs: [] };
     this.active = run; this.cancelled = false;
     this.store.runs.unshift(run); this.update(true);
-    this.completion = this.execute(cases, { ...structuredClone(this.store.settings), packageName }, onView).catch(error => {
+    const { textModel, ...executionSettings } = this.store.settings;
+    this.completion = this.execute(cases, { ...structuredClone(executionSettings), packageName }, onView).catch(error => {
       run.error = String(error.message); run.status = 'failed';
       for (const result of run.results) if (['pending', 'running'].includes(result.status)) result.status = 'skipped';
       run.finishedAt = new Date().toISOString();

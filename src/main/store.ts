@@ -6,8 +6,9 @@ import { writeReports, cleanOrphanReports } from './reports';
 import { createHash } from 'node:crypto';
 import { decryptCredential } from './credentials';
 import { atomicWrite } from './atomic-write';
-import { inferModelProvider } from '../shared/model-config';
+import { inferModelProvider, type WorkspaceModel } from '../shared/model-config';
 import type { Project, Settings, Run } from '../shared/types';
+type StoredModel = Partial<WorkspaceModel> & { baseUrl: string; encryptedKey?: string; family?: string };
 
 export class Store {
   project: Project = structuredClone(emptyProject);
@@ -52,29 +53,29 @@ export class Store {
     const settingsFile = path.join(dataPath, 'settings.json');
     if (fs.existsSync(settingsFile)) {
       const settings = JSON.parse(fs.readFileSync(settingsFile, 'utf8'));
-      let configured = settings.model;
-      let legacyFamily = configured?.legacyFamily;
+      let configured: StoredModel | undefined = settings.model;
+      const text: StoredModel | undefined = settings.textModel ?? (!configured ? settings.text : undefined);
       if (!configured) {
         this.legacyModelSettings = true;
-        const text = settings.text;
-        const vision = settings.vision;
-        configured = vision?.model?.trim() && vision.baseUrl ? vision : text || defaultSettings.model;
-        legacyFamily = configured.family;
-        if (text && vision) {
+        const vision: StoredModel | undefined = settings.vision;
+        configured = vision?.baseUrl ? vision : { ...defaultSettings.model, model: '' };
+        if (text?.model?.trim() && vision?.model?.trim() && vision.baseUrl) {
           const service = (value: string) => value?.trim().replace(/\/$/, '').replace(/\/chat\/completions$/, '');
           const sameModel = service(text.baseUrl) === service(vision.baseUrl) && text.model?.trim() === vision.model?.trim();
-          if (sameModel && !configured.encryptedKey && !configured.apiKey) configured = text;
-          if (!sameModel) {
-            this.modelMigration = `已读取旧版${configured === vision ? '执行' : '生成'}模型 ${configured.model}。保存配置时将备份旧版设置。`;
+          if (sameModel && !configured.encryptedKey && !configured.apiKey) {
+            configured = { ...configured, encryptedKey: text.encryptedKey, apiKey: text.apiKey };
           }
+          this.modelMigration = '已载入旧版用例生成和界面执行模型。保存配置时会备份原设置。';
         }
       }
-      const credential = decryptCredential(configured.encryptedKey, settingsFile, '模型 API Key');
-      if (credential.warning) this.credentialWarnings.push(credential.warning);
-      this.settings = validateSettings({ ...settings, model: {
-        ...configured, legacyFamily, provider: configured.provider || inferModelProvider(configured.baseUrl),
-        apiKey: configured.encryptedKey ? credential.value : configured.apiKey || ''
-      } });
+      const loadModel = (source: StoredModel, label: string) => {
+        const credential = decryptCredential(source.encryptedKey, settingsFile, label);
+        if (credential.warning) this.credentialWarnings.push(credential.warning);
+        return { ...source, legacyFamily: source.legacyFamily || source.family,
+          provider: source.provider || inferModelProvider(source.baseUrl), apiKey: source.encryptedKey ? credential.value : source.apiKey || '' };
+      };
+      this.settings = validateSettings({ ...settings, model: loadModel(configured, '多模态模型 API Key'),
+        textModel: text?.baseUrl && text.model?.trim() ? loadModel(text, '文本模型 API Key') : undefined });
     }
     this.save();
     cleanOrphanReports(dataPath, this.runs);
@@ -85,15 +86,17 @@ export class Store {
   save() { this.atomic('workspace.json', JSON.stringify({ project: this.project, runs: this.runs, pendingRunIds: this.pendingRunIds }, null, 2)); }
   saveSettings(settings: Settings) {
     const validated = validateSettings(settings);
-    const { apiKey, ...model } = validated.model;
-    if (apiKey && !safeStorage.isEncryptionAvailable()) throw new Error('macOS 钥匙串加密不可用，无法保存 API Key。');
-    const encryptedKey = apiKey ? safeStorage.encryptString(apiKey).toString('base64') : '';
+    const encryptModel = ({ apiKey, ...model }: WorkspaceModel) => {
+      if (apiKey && !safeStorage.isEncryptionAvailable()) throw new Error('macOS 钥匙串加密不可用，无法保存 API Key。');
+      return { ...model, encryptedKey: apiKey ? safeStorage.encryptString(apiKey).toString('base64') : '' };
+    };
+    const model = encryptModel(validated.model), textModel = validated.textModel && encryptModel(validated.textModel);
     if (this.legacyModelSettings) {
       const file = path.join(this.dataPath, 'settings.json');
       try { fs.copyFileSync(file, file + '.legacy-models-backup', fs.constants.COPYFILE_EXCL); }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
     }
-    this.atomic('settings.json', JSON.stringify({ ...validated, model: { ...model, encryptedKey } }, null, 2));
+    this.atomic('settings.json', JSON.stringify({ ...validated, model, textModel }, null, 2));
     this.settings = validated;
     this.legacyModelSettings = false;
     this.modelMigration = undefined;

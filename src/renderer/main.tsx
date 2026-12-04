@@ -16,7 +16,7 @@ import { StabilityLoopPage } from './StabilityLoopPage';
 import type { StabilityLoopRecord } from '../shared/stability-loop';
 import { createRoot } from 'react-dom/client';
 import { Activity, ArrowRight, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Code2, FileCode2, FileText, FolderOpen, Layers3, Loader2, MonitorSmartphone, CircleDot, Pencil, Play, Plus, PlugZap, RefreshCw, Search, Settings2, ShieldAlert, ShieldCheck, Sparkles, Square, Trash2, Upload, WandSparkles, X, XCircle } from 'lucide-react';
-import type { LocalService, AppState, Project, Settings, Device, Run, TestCase, StabilitySummary, SecurityScan } from '../shared/types';
+import type { LocalService, AppState, Project, Settings, Device, Run, TestCase, StabilitySummary, SecurityScan, SecurityScanInput } from '../shared/types';
 import { findDevice, selectedDeviceIds } from '../shared/devices';
 import { currentActivity, RunProgressBanner, RunProgressSummary } from './RunProgress';
 import './style.css';
@@ -44,11 +44,9 @@ function App() {
   const [deploying, setDeploying] = useState<Partial<Record<LocalService, boolean>>>({});
   const [deploymentRevisions, setDeploymentRevisions] = useState<Partial<Record<LocalService, number>>>({});
   const [securityRun, setSecurityRun] = useState<SecurityScan>();
+  const [securityTarget, setSecurityTarget] = useState<SecurityScanInput>({ deviceId: '', packageName: '' });
   const [stabilityRun, setStabilityRun] = useState<StabilitySummary>();
   const [stabilityLoop, setStabilityLoop] = useState<StabilityLoopRecord>();
-  const [stabilityTab, setStabilityTab] = useState<'standard' | 'loop'>('standard');
-  const liveTestPage = stabilityRun?.options.exploratory ? 'exploration' : 'stability';
-  const liveTestName = liveTestPage === 'exploration' ? '探索性测试' : '稳定性测试';
   const [toast, setToast] = useState<{ text: string; error?: boolean }>();
   const [devices, setDevices] = useState<Device[]>([]);
   const [selectedDevices, setSelectedDevices] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem('selectedDevices') || '[]'); } catch { return []; } });
@@ -166,7 +164,7 @@ function App() {
   const { project, settings, runs } = state;
   const latestRun = activeRun || runs[0];
   const running = latestRun?.status === 'running';
-  const deviceTestBusy = Boolean(stabilityRun || stabilityLoop || securityRun?.runtime);
+  const deviceTestBusy = Boolean(stabilityRun || stabilityLoop);
   const readyDevices = devices.filter(d => d.state === 'device' && selectedDevices.includes(d.id));
   const latestBatch = runs.find(r => r.kind === 'batch' && r.status !== 'running');
   const filtered = project.cases.filter(c => `${c.id} ${c.name} ${c.steps} ${c.expected}`.toLowerCase().includes(search.toLowerCase()));
@@ -193,14 +191,14 @@ function App() {
   const run = (ids: number[], kind: 'single' | 'batch') => attempt(async () => {
     if (!ids.length) throw new Error('请先新增或生成测试用例。');
     if (!readyDevices.length) { setPage('devices'); throw new Error('请先选择已连接的 iOS Simulator。'); }
-    if (!settings.model.model) { setPage('models'); throw new Error('请先配置 Midscene 视觉模型。'); }
+    if (!settings.model.model) { setPage('models'); throw new Error('请先配置支持图片输入的多模态模型。'); }
     setStarting(true);
     try { const started = await api.startRun(ids, readyDevices.map(d => d.id), kind); setActiveRun(started); setRunOpen(true); } finally { setStarting(false); }
   });
   const saveRequirement = () => saveProject({ ...stateRef.current!.project, requirement, requirementName });
   const generate = () => attempt(async () => {
     if (!requirement.trim()) throw new Error('请导入需求文档，或在下方粘贴需求内容。');
-    if (!settings.model.model) { setGenerationOpen(false); setPage('models'); throw new Error('请先配置生成用例的文本模型。'); }
+    if (!settings.textModel?.model) { setGenerationOpen(false); setPage('models'); throw new Error('请先配置生成用例的文本模型。'); }
     await saveRequirement(); setGenerating(true); generatingRef.current = true;
     try {
       const generated = await api.generate(requirement);
@@ -221,11 +219,11 @@ function App() {
         <button aria-label="测试用例" title={sidebarCollapsed ? `测试用例 · ${project.cases.length} 条` : undefined} aria-current={page === 'cases' ? 'page' : undefined} className={`nav-item ${page === 'cases' ? 'active' : ''}`} onClick={() => setPage('cases')}><ClipboardList size={19}/><span>测试用例</span><span className="nav-count">{project.cases.length}</span></button>
         <button aria-label="安装升级" title={sidebarCollapsed ? '安装升级' : undefined} aria-current={page === 'installation' ? 'page' : undefined} className={`nav-item ${page === 'installation' ? 'active' : ''}`} onClick={() => setPage('installation')}><Download size={19}/><span>安装升级</span></button>
         <button aria-label="安全扫描" title={sidebarCollapsed ? `安全扫描${securityRun ? ' · 扫描中' : ''}` : undefined} aria-current={page === 'security' ? 'page' : undefined} className={`nav-item ${page === 'security' ? 'active' : ''}`} onClick={() => setPage('security')}><ShieldAlert size={19}/><span>安全扫描</span>{securityRun && <span className="status-dot pulse"/>}</button>
-        <button aria-label="UI 对比" title={sidebarCollapsed ? 'UI 对比' : undefined} aria-current={page === 'visual' ? 'page' : undefined} className={'nav-item ' + (page === 'visual' ? 'active' : '')} onClick={() => setPage('visual')}><ImageIcon size={19}/><span>UI 对比</span></button>
+        <button aria-label="页面对比" title={sidebarCollapsed ? '页面对比' : undefined} aria-current={page === 'visual' ? 'page' : undefined} className={'nav-item ' + (page === 'visual' ? 'active' : '')} onClick={() => setPage('visual')}><ImageIcon size={19}/><span>页面对比</span></button>
         <button aria-label="录制回放" title={sidebarCollapsed ? '录制回放' : undefined} aria-current={page === 'regression' ? 'page' : undefined} className={'nav-item ' + (page === 'regression' ? 'active' : '')} onClick={() => setPage('regression')}><CircleDot size={19}/><span>录制回放</span></button>
         <button aria-label="版本差异" title={sidebarCollapsed ? '版本差异' : undefined} aria-current={page === 'app-diff' ? 'page' : undefined} className={'nav-item ' + (page === 'app-diff' ? 'active' : '')} onClick={() => setPage('app-diff')}><GitCompareArrows size={19}/><span>版本差异</span></button>
-        <button aria-label="稳定性测试" title={sidebarCollapsed ? `稳定性测试${stabilityRun && liveTestPage === 'stability' ? ' · 测试中' : ''}` : undefined} aria-current={page === 'stability' ? 'page' : undefined} className={`nav-item ${page === 'stability' ? 'active' : ''}`} onClick={() => setPage('stability')}><ShieldCheck size={19}/><span>稳定性测试</span>{stabilityRun && liveTestPage === 'stability' && <span className="status-dot pulse"/>}</button>
-        <button aria-label="探索性测试" title={sidebarCollapsed ? '探索性测试' : undefined} aria-current={page === 'exploration' ? 'page' : undefined} className={'nav-item ' + (page === 'exploration' ? 'active' : '')} onClick={() => setPage('exploration')}><Compass size={19}/><span>探索性测试</span>{stabilityRun && liveTestPage === 'exploration' && <span className="status-dot pulse"/>}</button>
+        <button aria-label="稳定性测试" title={sidebarCollapsed ? `稳定性测试${stabilityLoop ? ' · 测试中' : ''}` : undefined} aria-current={page === 'stability' ? 'page' : undefined} className={`nav-item ${page === 'stability' ? 'active' : ''}`} onClick={() => setPage('stability')}><ShieldCheck size={19}/><span>稳定性测试</span>{stabilityLoop && <span className="status-dot pulse"/>}</button>
+        <button aria-label="探索性测试" title={sidebarCollapsed ? '探索性测试' : undefined} aria-current={page === 'exploration' ? 'page' : undefined} className={'nav-item ' + (page === 'exploration' ? 'active' : '')} onClick={() => setPage('exploration')}><Compass size={19}/><span>探索性测试</span>{stabilityRun && <span className="status-dot pulse"/>}</button>
         <button aria-label="性能监控" title={sidebarCollapsed ? '性能监控' : undefined} aria-current={page === 'performance' ? 'page' : undefined} className={`nav-item ${page === 'performance' ? 'active' : ''}`} onClick={() => setPage('performance')}><Activity size={19}/><span>性能监控</span></button>
         <button aria-label="项目设置" title={sidebarCollapsed ? `项目设置 · ${settingsExpanded ? '收起' : '展开'}` : undefined} className="nav-item settings-parent" aria-expanded={settingsExpanded} aria-controls="settings-navigation" onClick={() => setSettingsExpanded(previous => !previous)}><Settings2 size={19}/><span>项目设置</span><ChevronDown size={15} className={settingsExpanded ? 'settings-arrow' : 'settings-arrow collapsed'}/></button>
         {settingsExpanded && <div id="settings-navigation" className="settings-subnav">{([{ id: 'models', label: '模型配置', icon: Sparkles }, { id: 'devices', label: '模拟器配置', icon: MonitorSmartphone }, { id: 'database', label: '数据库配置', icon: Database }, { id: 'minio-config', label: 'MinIO 连接配置', icon: Database }, { id: 'security-config', label: 'MobSF 连接配置', icon: PlugZap }, { id: 'figma', label: 'Figma 连接配置', icon: PenTool }] as const).map(item => <button key={item.id} aria-label={item.label} title={sidebarCollapsed ? item.label : undefined} aria-current={page === item.id ? 'page' : undefined} className={`nav-item subnav-item ${page === item.id ? 'active' : ''}`} onClick={() => setPage(item.id)}><item.icon size={16}/><span>{item.label}</span></button>)}</div>}
@@ -235,10 +233,10 @@ function App() {
       <div className="sidebar-foot"><span>Ioser</span><span>v{IOSER_VERSION}</span></div>
     </aside>
     <div className="workspace">
-      <header className="topbar"><div className="topbar-left"><div className="breadcrumb">工作空间 <ChevronRight size={14}/> {['models', 'devices', 'database', 'minio-config', 'security-config', 'figma'].includes(page) && <>项目设置 <ChevronRight size={14}/></>}<span>{{ cases: '测试用例', regression: '录制回放', 'app-diff': '版本差异', 'minio-config': 'MinIO 连接配置', installation: '安装升级', security: '安全扫描', stability: '稳定性测试', exploration: '探索性测试', visual: 'UI 对比', figma: 'Figma 连接配置', performance: '性能监控', models: '模型配置', devices: '模拟器配置', database: '数据库配置', 'security-config': 'MobSF 连接配置' }[page]}</span></div></div><div className="top-status"><span className={`status-dot ${running || stabilityRun ? 'pulse' : ''}`}/>{running ? '测试执行中' : stabilityRun ? liveTestName + '中' : state.database.config.enabled ? '数据库工作空间' : '本地工作空间'}<span className="top-divider"/><ShieldCheck size={15}/><span>{state.database.config.enabled ? '数据集中保存' : '数据本地保存'}</span></div></header>
+      <header className="topbar"><div className="topbar-left"><div className="breadcrumb">工作空间 <ChevronRight size={14}/> {['models', 'devices', 'database', 'minio-config', 'security-config', 'figma'].includes(page) && <>项目设置 <ChevronRight size={14}/></>}<span>{{ cases: '测试用例', regression: '录制回放', 'app-diff': '版本差异', 'minio-config': 'MinIO 连接配置', installation: '安装升级', security: '安全扫描', stability: '稳定性测试', exploration: '探索性测试', visual: '页面对比', figma: 'Figma 连接配置', performance: '性能监控', models: '模型配置', devices: '模拟器配置', database: '数据库配置', 'security-config': 'MobSF 连接配置' }[page]}</span></div></div><div className="top-status"><span className={`status-dot ${running || stabilityRun || stabilityLoop ? 'pulse' : ''}`}/>{running ? '测试执行中' : stabilityRun ? '探索性测试中' : stabilityLoop ? '稳定性测试中' : state.database.config.enabled ? '数据库工作空间' : '本地工作空间'}<span className="top-divider"/><ShieldCheck size={15}/><span>{state.database.config.enabled ? '数据集中保存' : '数据本地保存'}</span></div></header>
       {running && <RunProgressBanner run={latestRun} onOpen={() => setRunOpen(true)}/>}
-      {stabilityRun && <div className="run-banner stability-banner"><div className="run-banner-heading"><ShieldCheck size={16}/><strong>{liveTestName}{stabilityRun.status === 'starting' ? '准备中' : stabilityRun.status === 'stopping' ? '停止并保存中' : '执行中'}</strong><span>{stabilityRun.packageName} · {stabilityRun.deviceId}</span><b>{stabilityRun.steps} 个探索事件</b><button className="button" onClick={() => { if (liveTestPage === 'stability') setStabilityTab('standard'); setPage(liveTestPage); }}>查看测试进度<ArrowRight size={13}/></button></div></div>}
-      {stabilityLoop && <div className="run-banner stability-banner"><div className="run-banner-heading"><ShieldCheck size={16}/><strong>稳定性测试进行中</strong><span>{stabilityLoop.packageName} · {stabilityLoop.deviceLabel}</span><button className="button" onClick={() => { setStabilityTab('loop'); setPage('stability'); }}>查看测试进度<ArrowRight size={13}/></button></div></div>}
+      {stabilityRun && <div className="run-banner stability-banner"><div className="run-banner-heading"><ShieldCheck size={16}/><strong>探索性测试{stabilityRun.status === 'starting' ? '准备中' : stabilityRun.status === 'stopping' ? '停止并保存中' : '执行中'}</strong><span>{stabilityRun.packageName} · {stabilityRun.deviceId}</span><b>{stabilityRun.steps} 个探索事件</b><button className="button" onClick={() => setPage('exploration')}>查看测试进度<ArrowRight size={13}/></button></div></div>}
+      {stabilityLoop && <div className="run-banner stability-banner"><div className="run-banner-heading"><ShieldCheck size={16}/><strong>稳定性测试进行中</strong><span>{stabilityLoop.packageName} · {stabilityLoop.deviceLabel}</span><button className="button" onClick={() => setPage('stability')}>查看测试进度<ArrowRight size={13}/></button></div></div>}
       {securityRun && <div className="run-banner security-banner"><div className="run-banner-heading"><ShieldAlert size={16}/><strong>iOS 安全扫描进行中</strong><span>{securityRun.fileName}</span><button className="button" onClick={() => setPage('security')}>查看扫描进度<ArrowRight size={13}/></button></div></div>}
       <main className="content">
       {(state.credentialWarnings || []).map(warning => <div key={warning} className="error-banner credential-warning" role="alert">{warning}<button className="text-link" onClick={() => setPage('models')}>前往模型配置</button></div>)}
@@ -266,15 +264,11 @@ function App() {
         <div className="workflow-note"><span>01 <b>配置模型</b></span><ArrowRight size={15}/><span>02 <b>生成 / 编写用例</b></span><ArrowRight size={15}/><span>03 <b>连接 Simulator</b></span><ArrowRight size={15}/><span>04 <b>执行并查看报告</b></span></div>
       </>}
       {page === 'installation' && <InstallationPage devices={devices} preferredDevices={selectedDevices} devicesBusy={deviceBusy} refreshDevices={refreshDevices} onInstalled={bundleId => saveSettings({ ...stateRef.current!.settings, packageName: bundleId })} openSimulators={() => setPage('devices')} notice={notice}/>}
-      {page === 'security' && <SecurityPage otherRunning={Boolean(running || stabilityRun)} notice={notice} devices={devices} devicesBusy={deviceBusy} refreshDevices={refreshDevices} deploying={!!deploying.mobsf} deploymentRevision={deploymentRevisions.mobsf ?? 0} onConfigure={() => setPage('security-config')}/>}
+      {page === 'security' && <SecurityPage notice={notice} devices={devices} devicesBusy={deviceBusy} refreshDevices={refreshDevices} selection={securityTarget} onSelection={setSecurityTarget} deploying={!!deploying.mobsf} deploymentRevision={deploymentRevisions.mobsf ?? 0} onConfigure={() => setPage('security-config')}/>}
       {page === 'security-config' && <SecurityConfigPage key="mobsf" running={Boolean(securityRun)} deploying={!!deploying.mobsf} deploymentRevision={deploymentRevisions.mobsf ?? 0} onDeploy={() => void deploy('mobsf')} notice={notice}/>}
       {page === 'performance' && <PerformancePage devices={devices} devicesBusy={deviceBusy} refreshDevices={refreshDevices} preferredPackage={settings.packageName} notice={notice}/>}
-      {page === 'stability' && <div className="visual-tabs" role="group" aria-label="稳定性测试方式">
-        <button type="button" className={stabilityTab === 'loop' ? 'active' : ''} aria-pressed={stabilityTab === 'loop'} onClick={() => setStabilityTab('loop')}>循环与定时测试{stabilityLoop ? ' · 运行中' : ''}</button>
-        <button type="button" className={stabilityTab === 'standard' ? 'active' : ''} aria-pressed={stabilityTab === 'standard'} onClick={() => setStabilityTab('standard')}>WDA 自动探索</button>
-      </div>}
-      {page === 'stability' && stabilityTab === 'loop' && <StabilityLoopPage devices={devices} preferred={selectedDevices} preferredPackage={settings.packageName} otherRunning={Boolean(running || stabilityRun || securityRun?.runtime)} notice={notice}/>}
-      {(page === 'exploration' || page === 'stability' && stabilityTab === 'standard') && <StabilityPage key={page} exploratory={page === 'exploration'} otherRunning={Boolean(running || stabilityLoop || securityRun?.runtime || stabilityRun && liveTestPage !== page)} devices={devices} devicesBusy={deviceBusy} refreshDevices={refreshDevices} preferredPackage={settings.packageName} notice={notice}/>}
+      {page === 'stability' && <StabilityLoopPage devices={devices} preferred={selectedDevices} preferredPackage={settings.packageName} otherRunning={Boolean(running || stabilityRun)} notice={notice}/>}
+      {page === 'exploration' && <StabilityPage exploratory otherRunning={Boolean(running || stabilityLoop)} devices={devices} devicesBusy={deviceBusy} refreshDevices={refreshDevices} preferredPackage={settings.packageName} notice={notice}/>}
       {page === 'regression' && <RegressionPage devices={devices} preferred={selectedDevices} devicesBusy={deviceBusy} refreshDevices={refreshDevices} configure={() => setPage('minio-config')}/>}
       <div hidden={page !== 'app-diff'}><AppVersionDiffPage/></div>
       {page === 'minio-config' && <MinioConfigPage/>}

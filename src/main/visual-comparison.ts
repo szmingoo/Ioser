@@ -54,7 +54,7 @@ export class VisualComparisons {
   }
 
   start(link: string, testCase: TestCase, device: Device, token: string, execute: () => CaseExecution, packageName?: string) {
-    if (this.active) throw new Error('已有 UI 对比正在运行。');
+    if (this.active) throw new Error('已有页面对比正在运行。');
     if (!token) throw new Error('请先配置 Figma 访问令牌。');
     const frame = figmaFrame(link);
     const record: Record = {

@@ -71,7 +71,8 @@ try {
         prepare: async (_file, folder) => { const input = path.join(folder, 'input'); fs.mkdirSync(input); const file = path.join(input, 'input.ipa'); fs.writeFileSync(file, zipStored(['Info.plist', 'Fixture'].map(leaf => [`Payload/${name}/${leaf}`, fs.readFileSync(path.join(appPath, leaf))]))); return file; }
       });
     }
-    const selected = await scanner.select(appPath), record = scanner.start(selected.id, config);
+    const device = { id: '8818a1aa-1234-4567-abcd-0123456789ab', label: 'Simulator fixture', state: 'unconfigured', simulatorState: 'Booted' };
+    const record = scanner.start(config, device, bundleId, async () => appPath);
     console.log(`Analyzing ${architecture} Simulator fixture…`);
     await until(() => !scanner.active, 10 * 60000);
     const result = scanner.read(record.id); assert.equal(result.status, 'completed', result.error); assert(result.reportReady && result.pdfReady, result.reportWarning);
@@ -99,19 +100,11 @@ try {
   await page.getByRole('button', { name: '保存并测试连接', exact: true }).click();
   await page.locator('.connection-reply').filter({ hasText: 'MobSF 连接成功' }).waitFor();
   assert(!fs.readFileSync(path.join(root, 'security/config.json'), 'utf8').includes(key));
-  if (process.platform === 'darwin') {
-    await ui.evaluate(({ dialog }, folder) => { const path = process.getBuiltinModule('node:path'); dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path.join(folder, 'Fixture-arm64.app')] }); }, root);
-  }
   await page.getByRole('button', { name: '安全扫描', exact: true }).click();
   await page.getByRole('button', { name: '查看报告', exact: true }).waitFor();
-  if (process.platform === 'darwin') {
-    await page.getByRole('button', { name: '选择 .app', exact: true }).click();
-    await page.locator('.security-app strong').filter({ hasText: 'Fixture-arm64.app' }).waitFor();
-    await page.getByRole('button', { name: '连接配置', exact: true }).click();
-    await page.getByRole('heading', { name: 'MobSF 连接配置', exact: true }).waitFor();
-    await page.getByRole('button', { name: '安全扫描', exact: true }).click();
-    await page.locator('.security-app strong').filter({ hasText: 'Fixture-arm64.app' }).waitFor();
-  }
+  await page.getByLabel('测试设备', { exact: true }).waitFor();
+  await page.getByRole('combobox', { name: '扫描应用', exact: true }).waitFor();
+  assert.equal(await page.getByRole('button', { name: /选择.*\.app/ }).count(), 0);
   await page.getByLabel('安全风险等级', { exact: true }).selectOption('high');
   assert(await page.locator('.security-finding').count() > 0);
   await page.locator('.security-finding > summary').first().click();

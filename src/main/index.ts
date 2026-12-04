@@ -22,7 +22,7 @@ import { StabilityRules } from './stability-rules';
 import { installedApplications, validatePackageName } from './performance-probe';
 import { retainedRuns, cleanOldReports } from './reports';
 import { validateCases, validateProject, validateModelConfig, redact } from './domain';
-import { generateCases, listModels, testModelConnection } from './models';
+import { generateCases, listModels, startLmStudioModel, testModelConnection } from './models';
 import { MinioConfiguration, minioStorage } from './minio-config';
 import { Regressions } from './regression';
 import { AppVersionDiff, validateAppDiffInput } from './app-version-diff';
@@ -33,8 +33,8 @@ import { WdaManager } from './wda-manager';
 import { configureReportResources } from './kea-report';
 import { deviceWdaUrl, listDevices, listSimulators, readDeviceLogs, screenshot, connectDevice, shutdownSimulator, validateSimulatorId } from './ios';
 import { findDevice, selectedDeviceIds } from '../shared/devices';
-import type { WorkspaceModel } from '../shared/model-config';
-import type { DatabaseConfig, LocalService, PackageOperationResult, SecurityRuntimeInput, Settings, TestCase } from '../shared/types';
+import type { ModelKind, WorkspaceModel } from '../shared/model-config';
+import type { DatabaseConfig, LocalService, PackageOperationResult, SecurityScanInput, Settings, TestCase } from '../shared/types';
 
 declare const IOSER_DEFAULT_PROMPT: string;
 
@@ -82,7 +82,7 @@ function handle(name: string, fn: (...args: any[]) => any) {
   ipcMain.handle(name, async (event, ...args) => {
     if (event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) throw new Error('请求来源无效。');
     try { return await fn(...args); }
-    catch (error: any) { throw new Error(redact(error?.message || String(error), [store.settings.model.apiKey, figmaConfiguration?.token, database.config.password, securityConfiguration?.value.apiKey, minioConfiguration?.current().secretKey])); }
+    catch (error: any) { throw new Error(redact(error?.message || String(error), [store.settings.model.apiKey, store.settings.textModel?.apiKey || '', figmaConfiguration?.token, database.config.password, securityConfiguration?.value.apiKey, minioConfiguration?.current().secretKey])); }
   });
 }
 function assertDevice(id: string) {
@@ -105,7 +105,7 @@ function checkSimulatorShutdown(id: string) {
 }
 function simulatorHasActiveWork(key: string) {
   return runner.active?.deviceIds.some(id => id.toLowerCase() === key) ||
-    stabilityRunner.active?.deviceId.toLowerCase() === key || securityScanner.activeRuntimeDeviceId?.toLowerCase() === key ||
+    stabilityRunner.active?.deviceId.toLowerCase() === key || securityScanner.preparingDeviceId?.toLowerCase() === key ||
     performanceMonitor.activeDeviceId?.toLowerCase() === key;
 }
 async function startSimulatorWda(id: string, allowBoot: boolean) {
@@ -161,6 +161,12 @@ function savedStabilityRule(packageName: string) {
   const previous = stabilityRunner.state().sessions.find(item => item.packageName === packageName && item.options.script);
   const script = previous && stabilityRunner.read(previous.id).options.script;
   return script ? stabilityRules.save(packageName, script) : null;
+}
+
+function requireVisionModel() {
+  const model = store.settings.model;
+  if (!model.model) throw new Error('请先在模型配置中设置支持图片输入的多模态模型。');
+  return model;
 }
 async function eachApplicationTarget(ids: string[], operation: (id: string) => Promise<unknown>): Promise<PackageOperationResult[]> {
   return Promise.all(ids.map(async deviceId => {
@@ -261,7 +267,7 @@ function registerIpc() {
     }
     checkApplicationChange(device.id);
     if (runner.active?.deviceIds.includes(device.id) || stabilityRunner.active?.deviceId === device.id ||
-        securityScanner.activeRuntimeDeviceId === device.id || visualComparisons.activeId) {
+        visualComparisons.activeId) {
       throw new Error('请等待所选模拟器上的测试结束。');
     }
     return device;
@@ -278,7 +284,7 @@ function registerIpc() {
       return stabilityLoops.start(input, device, script.name, { mode: 'script', baseUrl: deviceWdaUrl(deviceDataPath, device.id),
         timeout: Math.round(store.settings.caseTimeout * 1000), load: () => regressions.yaml(script.id) }, secrets);
     }
-    if (stabilityRunner.active || securityScanner.activeRuntimeDeviceId) throw new Error('请等待现有 WDA 探索结束。');
+    if (stabilityRunner.active) throw new Error('请等待现有 WDA 探索结束。');
     const options = validateStabilityOptions({ ...input.options, exploratory: true, monitorPerformance: false, takeScreenshots: false,
       exerciseCrud: false, script: savedStabilityRule(input.packageName) || undefined });
     const token = figmaConfiguration.token;
@@ -338,16 +344,16 @@ function registerIpc() {
   handle('visual:list', () => visualComparisons.list());
   handle('visual:start', async (link, caseId, deviceId, packageName) => {
     const device = await recordingTarget(deviceId, packageName);
-    if (runner.active || stabilityRunner.active || securityScanner.activeRuntimeDeviceId) throw new Error('请等待当前测试结束。');
-    if (!store.settings.model.model) throw new Error('请先配置 Midscene 模型。');
+    if (runner.active || stabilityRunner.active) throw new Error('请等待当前测试结束。');
+    requireVisionModel();
     const testCase = store.project.cases.find(item => item.id === caseId);
     if (!testCase?.steps.trim() || !testCase.expected.trim() || /执行前请替换/.test(testCase.steps)) throw new Error('请选择内容完整、已补充测试数据的用例。');
     const selectedCase = structuredClone(testCase);
     return visualComparisons.start(link, selectedCase, device, figmaConfiguration.token, () => {
       if (database.config.enabled) checkDeployment('postgres');
       checkApplicationChange(device.id);
-      if (stabilityRunner.active || securityScanner.activeRuntimeDeviceId || !store.settings.model.model) throw new Error('测试环境已变化，请检查后重试。');
-      const model = structuredClone(store.settings.model);
+      if (stabilityRunner.active) throw new Error('测试环境已变化，请检查后重试。');
+      const model = structuredClone(requireVisionModel());
       let view: VisualSnapshot | undefined;
       const run = runner.start([selectedCase], [device.id], 'single', snapshot => { view = snapshot; }, packageName);
       return { run, done: runner.completion!, stop: () => runner.active?.id === run.id ? runner.stop() : Promise.resolve(), model, view: () => view };
@@ -357,7 +363,7 @@ function registerIpc() {
   handle('visual:image', (id, image) => visualComparisons.image(id, image));
   handle('visual:report', async id => {
     const file = await visualComparisons.reportFile(id);
-    const selected = await dialog.showSaveDialog(win, { title: '下载 UI 对比报告', defaultPath: `UI对比报告-${id.slice(0, 8)}.html`, filters: [{ name: 'HTML 报告', extensions: ['html'] }] });
+    const selected = await dialog.showSaveDialog(win, { title: '下载页面对比报告', defaultPath: `页面对比报告-${id.slice(0, 8)}.html`, filters: [{ name: 'HTML 报告', extensions: ['html'] }] });
     if (!selected.canceled && selected.filePath) await fs.promises.copyFile(file, selected.filePath);
   });
   handle('state', snapshot);
@@ -376,8 +382,10 @@ function registerIpc() {
   handle('generate', async requirement => {
     if (generation) throw new Error('正在生成用例，请等待完成或取消。');
     if (typeof requirement !== 'string' || requirement.length > 500000) throw new Error('需求内容格式错误或过长。');
+    const textModel = store.settings.textModel;
+    if (!textModel?.model) throw new Error('请先在模型配置中设置文本模型。');
     generation = new AbortController();
-    try { return await generateCases(store.settings.model, store.prompt(), requirement, generation.signal); }
+    try { return await generateCases(textModel, store.prompt(), requirement, generation.signal); }
     finally { generation = undefined; }
   });
   handle('generate:cancel', () => generation?.abort());
@@ -398,15 +406,16 @@ function registerIpc() {
     fs.writeFileSync(selected.filePath, content, 'utf8'); return selected.filePath;
   });
   handle('settings:save', (settings: Settings) => store.saveSettings(settings));
-  handle('models:list', (config: WorkspaceModel) => listModels(validateModelConfig(config)));
-  handle('models:test', (config: WorkspaceModel) => testModelConnection(validateModelConfig(config)));
+  handle('models:list', (config: WorkspaceModel, kind?: ModelKind) => listModels(validateModelConfig(config), kind));
+  handle('models:test', (config: WorkspaceModel, kind?: ModelKind) => testModelConnection(validateModelConfig(config), kind));
+  handle('models:lm-studio-start', (config: WorkspaceModel, kind: ModelKind) => startLmStudioModel(validateModelConfig(config), kind));
   handle('prompt:save', prompt => {
     if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 100000) throw new Error('提示词不能为空，且不能超过 10 万字符。');
     atomicWrite(store.promptPath, prompt); return store.promptPath;
   });
   handle('prompt:open', async () => { const error = await shell.openPath(store.promptPath); if (error) throw new Error(error); });
   handle('devices', detectSimulatorConnections);
-  handle('devices:connect', (address, id) => { if (runner.active || stabilityRunner.active || securityScanner.activeRuntimeDeviceId || regressions.busy) throw new Error('测试期间不能修改设备连接。'); return connectDevice(dataPath, address, id); });
+  handle('devices:connect', (address, id) => { if (runner.active || stabilityRunner.active || regressions.busy) throw new Error('测试期间不能修改设备连接。'); return connectDevice(dataPath, address, id); });
   handle('devices:boot', id => startSimulatorWda(id, true));
   handle('devices:shutdown', async id => {
     const simulatorId = validateSimulatorId(id);
@@ -488,33 +497,20 @@ function registerIpc() {
     const file = path.join(securityResources, packaged ? 'index.html' : 'docs/mobsf-setup.html');
     const error = await shell.openPath(file); if (error) throw new Error(error);
   });
-  handle('security:choose-app', async () => {
-    const selected = await dialog.showOpenDialog(win, { title: '选择需要安全扫描的 Simulator .app', properties: ['openFile'], filters: [{ name: 'Simulator 应用', extensions: ['app'] }] });
-    return selected.canceled ? null : securityScanner.select(selected.filePaths[0]);
-  });
-  handle('security:start', appId => { checkDeployment('mobsf'); return securityScanner.start(appId, securityConfiguration.value); });
-  handle('security:start-combined', async (input: SecurityRuntimeInput) => {
+  handle('security:start', async (input: SecurityScanInput) => {
     const deviceId = validateSimulatorId(input?.deviceId);
     const packageName = validateBundleId(input?.packageName);
-    const options = validateStabilityOptions({ ...input.options, exploratory: true, monitorPerformance: false, takeScreenshots: false }, false);
-    const figmaToken = figmaConfiguration.token;
-    if (options.figmaLink && !figmaToken) throw new Error('请先在 Figma 连接配置中保存访问令牌。');
-    const device = findDevice(await listDevices(deviceDataPath), deviceId);
-    if (device?.state !== 'device') throw new Error('请先为所选模拟器启动 WDA。');
-    if (!(await listInstalledApplications(device.id, true)).some(item => item.packageName === packageName)) throw new Error('请选择当前模拟器上已安装的用户应用。');
-    if (runner.active || stabilityRunner.active || visualComparisons.activeId) throw new Error('请等待当前测试结束后再开始安全扫描。');
-    checkApplicationChange(device.id); checkDeployment('mobsf');
-    return securityScanner.startCombined(securityConfiguration.value, device, packageName, {
-      resolveApp: signal => installedAppBundle(device.id, packageName, signal),
-      explore: async signal => {
-        signal.throwIfAborted();
-        const run = stabilityRunner.start(device, packageName, options, figmaToken, 'security');
-        const stop = () => { void stabilityRunner.stop(run.id).catch(() => {}); };
-        signal.addEventListener('abort', stop, { once: true });
-        if (signal.aborted) stop();
-        try { return await stabilityRunner.waitForCompletion(run.id); }
-        finally { signal.removeEventListener('abort', stop); }
+    checkDeployment('mobsf');
+    const device = await bootedSimulator(deviceId);
+    checkDeployment('mobsf');
+    checkSimulatorShutdown(device.id);
+    if (applicationChanges.has(device.id.toLowerCase())) throw new Error('所选模拟器正在安装、升级或卸载应用，请等待操作完成。');
+    return securityScanner.start(securityConfiguration.value, device, packageName, async signal => {
+      const installed = await listInstalledApplications(device.id, true, signal);
+      if (!installed.some(item => item.packageName === packageName)) {
+        throw new Error('所选应用未安装在当前模拟器中，请刷新应用列表。');
       }
+      return installedAppBundle(device.id, packageName, signal);
     });
   });
   handle('security:read', id => securityScanner.read(id));
@@ -545,9 +541,9 @@ function registerIpc() {
     const device = findDevice(await listDevices(deviceDataPath), id);
     if (device?.state !== 'device') throw new Error('设备未连接，请刷新设备列表后重试。');
     if (!(await installedApplications(deviceDataPath, device.id)).some(item => item.packageName === packageName)) throw new Error('所选应用未安装在当前设备中。');
-    if (runner.active || securityScanner.activeRuntimeDeviceId) throw new Error('请等待当前测试或安全运行检查结束后再开始稳定性测试。');
+    if (runner.active) throw new Error('请等待当前测试结束后再开始稳定性测试。');
     checkApplicationChange(device.id);
-    if (visualComparisons.activeId) throw new Error('请等待 UI 对比结束。');
+    if (visualComparisons.activeId) throw new Error('请等待页面对比结束。');
     return stabilityRunner.start(device, packageName, options, figmaConfiguration.token);
   });
   handle('stability:stop', id => stabilityRunner.stop(id));
@@ -567,21 +563,22 @@ function registerIpc() {
   handle('stability:folder', async id => { const error = await shell.openPath(stabilityRunner.folder(id)); if (error) throw new Error(error); });
   handle('run:start', async (ids: number[], deviceIds: string[], kind: 'single' | 'batch') => {
     if (database.config.enabled) checkDeployment('postgres');
-    if (stabilityRunner.active || securityScanner.activeRuntimeDeviceId) throw new Error('请等待稳定性测试或安全运行检查结束后再执行测试用例。');
+    if (stabilityRunner.active) throw new Error('请等待稳定性测试结束后再执行测试用例。');
     if (!Array.isArray(ids) || !ids.length || ids.length > 2000 || new Set(ids).size !== ids.length) throw new Error('请至少选择一条用例。');
     if (!Array.isArray(deviceIds) || !deviceIds.length || deviceIds.length > 32 || new Set(deviceIds).size !== deviceIds.length) throw new Error('请在模拟器配置中选择 1–32 个实例。');
     deviceIds.forEach(assertDevice);
-    if (!store.settings.model.model) throw new Error('请先配置 Midscene 模型。');
+    requireVisionModel();
     const connected = await listDevices(deviceDataPath);
     for (const id of deviceIds) if (findDevice(connected, id)?.state !== 'device') throw new Error(`实例 ${id} 未就绪，请刷新模拟器连接。`);
     const cases = ids.map(id => { const testCase = store.project.cases.find(c => c.id === id); if (!testCase || !testCase.steps.trim() || !testCase.expected.trim()) throw new Error(`用例 #${id} 不存在或内容为空。`); return structuredClone(testCase); });
     for (const testCase of cases) if (/执行前请替换/.test(testCase.steps)) throw new Error(`用例 #${testCase.id} 含有“执行前请替换”，请先补充真实测试数据再执行。`);
     if (!['single', 'batch'].includes(kind)) throw new Error('运行类型无效。');
     if (database.config.enabled) checkDeployment('postgres');
-    if (stabilityRunner.active || securityScanner.activeRuntimeDeviceId) throw new Error('请等待稳定性测试或安全运行检查结束后再执行测试用例。');
-    if (visualComparisons.activeId) throw new Error('请等待 UI 对比结束。');
+    if (stabilityRunner.active) throw new Error('请等待稳定性测试结束后再执行测试用例。');
+    if (visualComparisons.activeId) throw new Error('请等待页面对比结束。');
     const targets = selectedDeviceIds(connected, deviceIds);
     targets.forEach(checkApplicationChange);
+    requireVisionModel();
     return runner.start(cases, targets, kind);
   });
   handle('run:stop', () => runner.stop());
@@ -723,9 +720,7 @@ else {
     securityScanner = new SecurityScanner(store.dataPath, record => { if (!win.isDestroyed()) win.webContents.send('security:update', record); });
     serviceConnections = new ServiceConnections({ security: securityConfiguration, figma: figmaConfiguration, scanner: securityScanner });
     stabilityRunner = new StabilityRunner(store.dataPath, update => {
-      if (update.session.purpose === 'security') {
-        try { securityScanner.updateRuntime(update.session); } catch { /* A progress write failure must not interrupt WDA. */ }
-      } else if (!win.isDestroyed()) win.webContents.send('stability:update', update);
+      if (!win.isDestroyed()) win.webContents.send('stability:update', update);
     });
     wdaManager = new WdaManager(dataPath, path.join(resourceRoot, packaged ? 'webdriveragent' : 'node_modules/appium-webdriveragent', 'WebDriverAgent.xcodeproj'));
     stabilityRules = new StabilityRules(store.dataPath);

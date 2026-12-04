@@ -77,21 +77,21 @@ export function StabilityLoopPage({ devices, preferred, preferredPackage, otherR
   });
 
   return <div className="stability-page">
-    <div className="page-heading"><div><h1>循环与定时稳定性测试</h1><p>重复回放录制脚本，或按时长运行 WDA 探索，并记录应用 CPU 和 RSS。</p></div>
-      <button type="button" className="button" aria-expanded={history} onClick={() => { showHistory(!history); setSelected(''); }}><History size={15}/>{history ? '返回测试配置' : '历史记录'}</button>
+    <div className="page-heading"><div><h1>稳定性测试</h1><p>循环回放录制脚本或按时长运行 WDA 探索，记录应用的 CPU 和内存。</p></div>
+      <button type="button" className="button" aria-expanded={history} onClick={() => { showHistory(!history); setSelected(''); }}><History size={15}/>{history ? '返回稳定性测试' : '历史记录'}</button>
     </div>
     {!history && <section className="config-card performance-controls stability-config">
       <header><h2>测试配置</h2></header>
       <fieldset disabled={disabled}>
-        <div className="stability-options"><label className="field">运行方式<select aria-label="运行方式" value={mode} onChange={event => setMode(event.target.value as StabilityLoopInput['mode'])}><option value="script">录制脚本循环</option><option value="exploration">WDA 定时探索</option></select></label>
+        <div className="stability-options"><label className="field">运行方式<select aria-label="运行方式" value={mode} onChange={event => setMode(event.target.value as StabilityLoopInput['mode'])}><option value="script">录制脚本</option><option value="exploration">WDA 定时探索</option></select></label>
           <label className="field">模拟器<select aria-label="模拟器" value={deviceId} onChange={event => setDevice(event.target.value)}><option value="">请选择已连接 WDA 的模拟器</option>{online.map(device => <option value={device.id} key={device.id}>{device.label}</option>)}</select></label>
           <PackagePicker label="循环测试应用" value={packageName} onChange={name => { setPackage(name); if (name !== packageName) setOptions(previous => ({ ...previous, login: undefined })); }} apps={applications?.items || []} loading={Boolean(deviceId && !applications)}/></div>
         {mode === 'script' ? <>
           <label className="field">录制脚本<select value={scriptId} onChange={event => setScript(event.target.value)}><option value="">{readyScripts.length ? '请选择脚本' : '请先录制并同步脚本到 MinIO'}</option>{readyScripts.map(script => <option key={script.id} value={script.id}>{script.name}</option>)}</select></label>
           <div className="stability-options">
-            <label className="field">循环次数<input type="number" min={1} max={500} value={rounds} onChange={event => setRounds(event.target.valueAsNumber)}/></label>
-            <label className="field">轮末等待（秒）<input type="number" min={0} max={300} value={settle} onChange={event => setSettle(event.target.valueAsNumber)}/></label>
-            <label className="field">轮末检查文字<input value={successText} maxLength={300} onChange={event => setSuccessText(event.target.value)} placeholder="可选，检查当前应用页面"/></label>
+            <label className="field">循环轮数<input type="number" min={1} max={500} value={rounds} onChange={event => setRounds(event.target.valueAsNumber)}/></label>
+            <label className="field">轮末采样等待（秒）<input type="number" min={0} max={300} value={settle} onChange={event => setSettle(event.target.valueAsNumber)}/></label>
+            <label className="field">成功检查文字（可选）<input value={successText} maxLength={300} onChange={event => setSuccessText(event.target.value)} placeholder="如 上传成功"/></label>
           </div>
           <details className="loop-timing"><summary>步骤区间计时（可选）</summary><div className="stability-options">
             <label className="field">计时起始步骤<input type="number" min={1} max={4000} value={from} onChange={event => setFrom(event.target.value)}/></label>
@@ -102,7 +102,7 @@ export function StabilityLoopPage({ devices, preferred, preferredPackage, otherR
       {(error || applications?.error) && <p className="error-banner" role="alert">{error || applications?.error}</p>}
       <footer><button className="button" disabled={disabled || !deviceId} onClick={refresh}>刷新应用</button>
         {current ? <button className="button danger-fill" disabled={pending} onClick={() => void action(async () => { await api.stabilityLoopStop(current.id); setRecords(await api.stabilityLoopList()); })}><Square size={14}/>停止测试</button>
-          : <button className="button primary" disabled={disabled || otherRunning || !validPackage || !validMode} onClick={() => void start()}><Play size={14}/>开始循环与定时测试</button>}</footer>
+          : <button className="button primary" disabled={disabled || otherRunning || !validPackage || !validMode} onClick={() => void start()}><Play size={14}/>开始测试</button>}</footer>
     </section>}
     {history && <section className="config-card visual-history"><header><h2>历史记录</h2></header>
       {records.length ? <div className="visual-table"><table><thead><tr><th>开始时间</th><th>应用</th><th>运行方式</th><th>状态</th><th>操作</th></tr></thead><tbody>{records.map(item =>
