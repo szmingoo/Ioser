@@ -172,7 +172,7 @@ export function StabilityPage({ devices, devicesBusy, refreshDevices, preferredP
       <div className="stability-result-heading"><div><strong>{session.packageName}</strong><p>{session.deviceLabel} · {session.deviceId} · {time(session.startedAt)}</p></div><span className={`stability-result ${findings || session.status === 'failed' ? 'has-issues' : ''}`}>{isLive(session) ? labels[session.status] : session.status === 'completed' ? findings ? '发现异常' : '本次未发现异常' : labels[session.status]}</span></div>
       <p className="performance-caption">页面状态 {session.stateCount || 0} · 状态转移 {session.transitionCount || 0} · 恢复 {session.recoveryCount || 0} 次 · 随机种子 {session.options.seed ?? '—'}{session.finishReason ? ` · ${session.finishReason}` : ''}</p>
       {session.figmaCoverage && <p className="performance-caption">Figma 已覆盖 {session.figmaCoverage.covered}/{session.figmaCoverage.total} · 未覆盖 {session.figmaCoverage.pending} · 待确认 {session.figmaCoverage.review} · 设计图不可用 {session.figmaCoverage.unavailable}</p>}
-      {session.options.exerciseCrud && <p className="stability-start-hint">{formatExplorationCrud(session.crudSteps)}</p>}
+      {session.options.exerciseCrud && <p className="stability-start-hint">{formatExplorationCrud(session.crudSteps)}{session.crudIssue && ` · ${session.crudIssue}`}</p>}
       {session.error && <div className="error-banner" role="alert">{session.error}</div>}
       {!!session.screenshotErrors && <div className="error-banner" role="alert">本次有 {session.screenshotErrors} 次截图失败，具体步骤请查看报告。</div>}
       {session.performanceError && <div className="error-banner" role="alert">性能采集已停止：{session.performanceError}。稳定性测试仍按自身状态执行。</div>}

@@ -48,12 +48,13 @@ export function DatabasePage({ state, deploying, deploymentRevision, onDeploy, o
         {state.database.config.enabled ? <button className="button" disabled={disabled} onClick={() => void task('disconnect', async () => { onState(await api.databaseDisconnect()); notice('已切回本地文件模式'); })}><Unplug size={15}/>断开数据库</button> : <button className="button primary" disabled={disabled} onClick={() => void task('connect', async () => { await save(); const next = await api.databaseConnect(); onState(next); notice(['已连接数据库并载入用例与最近结果', ...connectionNotes(next)].join('；')); })}>{busy === 'connect' ? <Loader2 size={15} className="spin"/> : <Database size={15}/>}连接并使用</button>}
       </footer>
     </section><section className="config-card database-side">
-      <header><span className="stat-icon blue"><FileCode2 size={21}/></span><div><h2>使用现有 PostgreSQL</h2><p>填写已有数据库的连接信息，再点击「连接并使用」。</p></div></header>
+      <header><span className="stat-icon blue"><FileCode2 size={21}/></span><div><h2>使用 PostgreSQL</h2><p>「测试连接」验证服务器和账号。填写数据库名称后，即可初始化或连接工作空间。</p></div></header>
       <h3>已有 Ioser 工作空间</h3><p>直接载入数据库里的用例与最近结果。本地工作空间保留在当前电脑，断开数据库后恢复。</p>
-      <h3>首次在该数据库使用 Ioser</h3><p>需要新建 Ioser 表时，先点击「执行 SQL」手动初始化。公司限制建表时，可请管理员先初始化并授权，再连接使用。</p>
+      <h3>首次在该数据库使用 Ioser</h3><p>点击「执行 SQL」初始化 Ioser 表。目标数据库缺失时会先创建数据库，已有库直接使用。账号需要相应的建库或建表权限。</p>
       <button className="button" disabled={disabled} onClick={() => void task('initialize', async () => {
+        setReply('');
         await save(); const next = await api.databaseInitialize(); setDraft(next.database.config); setPasswordVisible(false); onState(next);
-        setReply('Ioser 表结构已就绪。'); notice('数据库结构检查完成');
+        setReply('数据库和 Ioser 表已就绪。'); notice('数据库初始化完成');
       })}>{busy === 'initialize' ? <Loader2 size={16} className="spin"/> : <SquareTerminal size={16}/>}执行 SQL</button>
       <h3>最近报告保留策略</h3><p>每条用例保留最近一次报告，批量运行保留最近一次汇总。过期的记录、报告附件和本地旧文件会自动清理。</p>
     </section></div><p className="page-footnote"><ShieldCheck size={15}/>数据库密码使用 macOS 钥匙串加密保存。多个客户端同时编辑时会检查版本，避免静默覆盖。</p>

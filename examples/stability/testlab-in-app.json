@@ -1,0 +1,79 @@
+[
+  {
+    "name": "打开计划入口",
+    "when": ["nav.plans", "plan.add"],
+    "maxTries": 1,
+    "actions": [{ "type": "tap", "label": "plan.add" }],
+    "expect": [{ "label": "plan.title", "present": true }, { "label": "plan.date", "present": true }]
+  },
+  {
+    "name": "从计划表单返回",
+    "when": ["form.back", "plan.title"],
+    "maxTries": 1,
+    "actions": [{ "type": "tap", "label": "form.back" }],
+    "expect": [{ "label": "plan.add", "present": true }]
+  },
+  {
+    "name": "切换到日记页",
+    "when": ["plan.add", "nav.diary"],
+    "maxTries": 1,
+    "actions": [{ "type": "tap", "label": "nav.diary" }],
+    "expect": [{ "label": "diary.add", "present": true }]
+  },
+  {
+    "name": "打开日记入口",
+    "when": "diary.add",
+    "maxTries": 1,
+    "actions": [{ "type": "tap", "label": "diary.add" }],
+    "expect": [{ "label": "diary.body", "present": true }]
+  },
+  {
+    "name": "从日记表单返回",
+    "when": ["form.back", "diary.body"],
+    "maxTries": 1,
+    "actions": [{ "type": "tap", "label": "form.back" }],
+    "expect": [{ "label": "diary.add", "present": true }]
+  },
+  {
+    "name": "切换到个人页",
+    "when": ["diary.add", "nav.profile"],
+    "maxTries": 1,
+    "actions": [{ "type": "tap", "label": "nav.profile" }],
+    "expect": [{ "label": "profile.avatar.edit", "present": true }, { "label": "profile.password", "present": true }]
+  },
+  {
+    "name": "打开头像设置",
+    "when": "profile.avatar.edit",
+    "maxTries": 1,
+    "actions": [{ "type": "tap", "label": "profile.avatar.edit" }],
+    "expect": [{ "label": "选择头像", "present": true }]
+  },
+  {
+    "name": "关闭头像设置",
+    "when": ["选择头像", "取消"],
+    "maxTries": 1,
+    "actions": [{ "type": "tap", "label": "取消" }],
+    "expect": [{ "label": "profile.password", "present": true }]
+  },
+  {
+    "name": "检查修改密码入口",
+    "when": "profile.password",
+    "maxTries": 1,
+    "actions": [{ "type": "tap", "label": "profile.password" }],
+    "expect": [{ "label": "password.current", "present": true }]
+  },
+  {
+    "name": "密码修改页面保持在应用内",
+    "kind": "invariant",
+    "when": "password.current",
+    "actions": [],
+    "expect": [{ "label": "password.new", "present": true }, { "label": "login.submit", "present": false }]
+  },
+  {
+    "name": "返回个人页",
+    "when": ["form.back", "password.current"],
+    "maxTries": 1,
+    "actions": [{ "type": "tap", "label": "form.back" }],
+    "expect": [{ "label": "profile.avatar.edit", "present": true }]
+  }
+]

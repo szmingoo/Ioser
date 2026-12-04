@@ -42,7 +42,7 @@ export function SimulatorPage({ devices, selected, setSelected, busy, refresh, o
         const shutdownTask = `shutdown-${device.id}`;
         return <article key={device.id} className={`device-card ${selected.includes(device.id) ? 'selected' : ''}`}>
           <div className="device-card-top"><span className="device-icon"><MonitorSmartphone size={29}/></span><input type="checkbox" aria-label={`选择实例 ${device.id}`} disabled={device.state !== 'device'} checked={selected.includes(device.id)} onChange={e => setSelected(previous => e.target.checked ? [...previous, device.id] : previous.filter(id => id !== device.id))}/></div>
-          <h3>{device.label}</h3><code>{device.id}</code>{device.modelIdentifier && <small className="simulator-endpoint">设备类型 {device.modelIdentifier}</small>}{device.wdaUrl && <small className="simulator-endpoint">{device.wdaUrl}</small>}
+          <h3>{device.label}</h3><code>{device.id}</code>{device.wdaUrl && <small className="simulator-endpoint">{device.wdaUrl}</small>}
           <div className="device-card-bottom">
             <span className={`device-state ${device.state === 'device' ? 'online' : ''}`}><span/>{starting ? booted ? '正在启动 WDA…' : '正在启动模拟器…' : device.wdaStartup === 'failed' ? 'WDA 启动失败' : deviceStatus[devicePriority(device)]}</span>
             {!booted && <button className="text-link" disabled={!!task || starting} onClick={() => start(device, true)}>{starting ? <Loader2 size={14} className="spin"/> : <Play size={14}/>}启动模拟器</button>}

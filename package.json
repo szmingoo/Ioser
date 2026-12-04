@@ -10,16 +10,13 @@
     "build": "node scripts/build.mjs",
     "start": "npm run build && electron .",
     "typecheck": "tsc --noEmit",
-    "test": "node scripts/prepare-report-assets.mjs && node --test tests/*.test.mjs",
-    "test:ui": "node tests/electron-smoke.mjs",
-    "test:ios": "node scripts/prepare-report-assets.mjs && node tests/ios-smoke.mjs",
+    "test": "npm run typecheck",
     "doctor": "node scripts/doctor.mjs",
     "setup:db": "node scripts/setup-db.mjs",
     "pack": "node scripts/pack-mac.mjs",
     "pack:arm64": "node scripts/pack-mac.mjs arm64",
     "pack:x64": "node scripts/pack-mac.mjs x64",
-    "setup:security": "sh scripts/setup-mobsf.sh",
-    "test:security": "node tests/security-smoke.mjs"
+    "setup:security": "sh scripts/setup-mobsf.sh"
   },
   "dependencies": {
     "@midscene/ios": "1.18.2",

@@ -426,7 +426,11 @@ function registerIpc() {
     const comparing = comparisonId && visualComparisons.list().some(record => record.id === comparisonId && record.deviceId.toLowerCase() === key);
     if (comparing || simulatorHasActiveWork(key)) throw new Error('所选模拟器正在执行测试或采集性能，请等待结束后再关机。');
     shuttingDownSimulators.add(key);
-    try { await shutdownSimulator(simulatorId); wdaManager.stop(simulatorId); failedWdaStarts.delete(key); }
+    try {
+      await shutdownSimulator(simulatorId);
+      failedWdaStarts.delete(key);
+      await wdaManager.stop(simulatorId);
+    }
     finally { shuttingDownSimulators.delete(key); }
     return listDevices(deviceDataPath);
   });

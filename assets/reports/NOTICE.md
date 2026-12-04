@@ -20,4 +20,4 @@ retained. Kea2 scheduling and Fastbot3 numerical policy adaptations are document
 under third_party/kea2-core and third_party/fastbot3; no Android engine is run.
 
 Bootstrap, Bootstrap Icons, and Chart.js retain their MIT license files in
-`vendor/` after `npm run build` or `npm test` prepares assets.
+`vendor/` after `npm run build` or `node scripts/prepare-report-assets.mjs` prepares assets.

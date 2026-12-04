@@ -62,7 +62,13 @@ export async function executeExploreAction(client: WdaClient, action: ExploreAct
   if (!id) throw new Error('输入探索未找到当前焦点控件。');
   const route = `/element/${encodeURIComponent(id)}`;
   const kind = await client.session<string>(`${route}/attribute/type`);
-  if (!/TextField|TextView/.test(kind)) throw new Error('输入探索的焦点不是可编辑控件，已停止输入。');
+  if (!/TextField|TextView/.test(kind) || /SecureTextField/.test(kind)) throw new Error('输入探索的焦点不是可安全填写的文本控件。');
+  if (action.expectedResource !== undefined) {
+    if (kind !== action.kind) throw new Error('业务验证的输入焦点与目标字段类型不符。');
+    if (action.expectedResource && await client.session<string>(`${route}/attribute/name`) !== action.expectedResource) {
+      throw new Error('业务验证的输入焦点与目标字段标识不符。');
+    }
+  }
   await client.session(`${route}/clear`, 'POST', {});
   await client.session(`${route}/value`, 'POST', { value: [...action.text] });
 }

@@ -93,6 +93,8 @@ export interface StabilitySummary {
   stateCount?: number; transitionCount?: number; recoveryCount?: number; screenshotErrors?: number; graphLimited?: boolean; finishReason?: string;
   figmaCoverage?: FigmaCoverageProgress; eventsWithoutNewScreen?: number;
   crudSteps?: import('./exploration').ExplorationCrudStep[];
+  crudIssue?: string;
+  foregroundRecoveries?: number;
   loginResult?: { status: string; reason?: string };
   responsiveness?: import('./responsiveness').IosResponsiveness;
   exitCode?: number; error?: string; performanceId?: string; performanceError?: string; reportReady: boolean; nativeReportReady: boolean;

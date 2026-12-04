@@ -1,44 +1,10 @@
 import { createHash } from 'node:crypto';
 import type { UiSnapshot } from './ios-ui';
 import { DoubleSarsa, reusePrior, probabilityOfNewTargets } from './double-sarsa';
-import type { ExplorationCrudStep } from '../shared/exploration';
-
-// CRUD labels are matched against WDA accessibility labels/descriptions so the
-// explorer recognises the same create/save/edit/delete controls as Androider.
-const CRUD_PATTERNS: Record<ExplorationCrudStep, RegExp> = {
-  create: /^(?:新建|新增|添加|创建)[\u4e00-\u9fff]{0,10}$|^(?:add|new|create)(?: [a-z]+){0,3}$/i,
-  save: /^(?:保存|提交|完成)[\u4e00-\u9fff]{0,8}$|^(?:save|submit|done|apply)(?: [a-z]+){0,3}$/i,
-  edit: /^(?:编辑|修改)[\u4e00-\u9fff]{0,8}$|^(?:edit|modify)(?: [a-z]+){0,3}$/i,
-  delete: /^(?:删除|移除)[\u4e00-\u9fff]{0,8}$|^(?:delete|remove)(?: [a-z]+){0,3}$/i
-};
-const CRUD_NAME_HINTS: Record<ExplorationCrudStep, Set<string>> = {
-  create: new Set(['add', 'new', 'create']),
-  save: new Set(['save', 'submit', 'done', 'apply']),
-  edit: new Set(['edit', 'modify']),
-  delete: new Set(['delete', 'remove'])
-};
-const CRUD_SENSITIVE = /\b(account|password|otp|payment|checkout|purchase|transfer|reset|clear all|delete all)\b/i;
-export function crudStepOfLabel(label: string): ExplorationCrudStep | undefined {
-  const value = (label || '').trim();
-  if (!value || CRUD_SENSITIVE.test(value)) return;
-  for (const step of Object.keys(CRUD_PATTERNS) as ExplorationCrudStep[]) {
-    if (CRUD_PATTERNS[step].test(value)) return step;
-    if (value.split(/[\s._-]+/).some(part => CRUD_NAME_HINTS[step].has(part.toLowerCase()))) return step;
-  }
-}
-export function crudStepsOfSnapshot(snapshot: UiSnapshot): ExplorationCrudStep[] {
-  const found = new Set<ExplorationCrudStep>();
-  for (const node of snapshot.nodes) {
-    if (!node.clickable || node.enabled === false) continue;
-    const step = crudStepOfLabel(node.description) || crudStepOfLabel(node.text) || crudStepOfLabel(node.resource);
-    if (step) found.add(step);
-  }
-  return [...found];
-}
 
 // WDA state graph and frontier navigation with the Fastbot3 Double SARSA
 // numerical policy adapted in double-sarsa.ts. No Android binaries are used.
-export type ExploreAction = { id: string; type: 'tap' | 'longPress'; label: string; box: number[]; kind: string } | { id: string; type: 'input'; label: string; box: number[]; text: string; kind: string } | { id: string; type: 'swipe'; direction: 'up' | 'down' | 'left' | 'right'; area?: number[] };
+export type ExploreAction = { id: string; type: 'tap' | 'longPress'; label: string; box: number[]; kind: string } | { id: string; type: 'input'; label: string; box: number[]; text: string; kind: string; expectedResource?: string } | { id: string; type: 'swipe'; direction: 'up' | 'down' | 'left' | 'right'; area?: number[] };
 type ActionRecord = { action: ExploreAction; attempts: number; failures: number; reward: number; targets: Record<string, number> };
 type StateRecord = { id: string; title: string; visits: number; actions: Map<string, ActionRecord> };
 export type Observation = { id: string; actions: ExploreAction[] };
@@ -59,7 +25,7 @@ export function snapshotKey(snapshot: UiSnapshot) {
 export function possibleActions(snapshot: UiSnapshot): ExploreAction[] {
   const actions = new Map<string, ExploreAction>();
   for (const node of snapshot.nodes) {
-    if (!node.clickable || node.enabled === false || !/Button|Cell|Switch|Link|TabBar|TextField|Picker/.test(node.kind) || node.box.length !== 4) continue;
+    if (!node.clickable || node.enabled === false || /SecureTextField/.test(node.kind) || !/Button|Cell|Switch|Link|TabBar|TextField|Picker/.test(node.kind) || node.box.length !== 4) continue;
     const label = normalize(node.description || node.text || node.resource || node.kind);
     if (/TextField/.test(node.kind)) {
       const inputLabel = normalize(node.description || node.resource || node.kind);

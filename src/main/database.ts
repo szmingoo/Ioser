@@ -13,8 +13,12 @@ import type { DatabaseConfig, DatabaseState, Project, Run, SqlResult } from '../
 export const defaultDatabaseConfig: DatabaseConfig = { host: '127.0.0.1', port: 15432, database: 'ioser', user: 'ioser', password: '', ssl: false, enabled: false };
 const workspaceTables = ['workspace', 'test_cases', 'runs', 'results', 'latest_case', 'latest_batch'].map(name => `ioser_${name}`);
 const missingWorkspaceTables = '当前数据库缺少 Ioser 表。请核对连接信息，首次使用时请点击“执行 SQL”手动初始化。';
+const maintenanceDatabases = ['postgres', 'template1'];
 type WorkspaceSchema = { name: string; position: number | null; usable: boolean; writable: boolean; tables: string[] };
-class WorkspaceSchemaError extends Error {}
+
+function databaseConnectionUnavailable(error: unknown) {
+  return error instanceof pg.DatabaseError && ['3D000', '42501', '28000', '55000'].includes(error.code ?? '');
+}
 
 function hasWorkspaceTables(schema: WorkspaceSchema) {
   return workspaceTables.every(table => schema.tables.includes(table));
@@ -40,9 +44,9 @@ async function findWorkspaceSchema(client: pg.ClientBase, allowCreate: boolean):
   const preferred = candidates.find(schema => schema.position !== null || schema.name === 'public');
   if (preferred) return preferred;
   if (candidates.length === 1) return candidates[0];
-  if (candidates.length > 1) throw new WorkspaceSchemaError('数据库中有多套 Ioser 表。请让管理员将要使用的 schema 加入该账号的 search_path。');
-  if (existing.length) throw new WorkspaceSchemaError('数据库已有 Ioser 表，但当前账号无法访问对应 schema。请联系管理员授予 USAGE 和表访问权限。');
-  if (!allowCreate) throw new WorkspaceSchemaError(missingWorkspaceTables);
+  if (candidates.length > 1) throw new Error('数据库中有多套 Ioser 表。请让管理员将要使用的 schema 加入该账号的 search_path。');
+  if (existing.length) throw new Error('数据库已有 Ioser 表，但当前账号无法访问对应 schema。请联系管理员授予 USAGE 和表访问权限。');
+  if (!allowCreate) throw new Error(missingWorkspaceTables);
   const target = rows.find(schema => schema.usable && schema.writable && (schema.position !== null || schema.name === 'public'));
   if (!target) throw new Error('已连接 PostgreSQL，但当前账号无法创建 Ioser 表。请在可用 schema 中授予 USAGE、CREATE 权限，或由管理员预先初始化并授权。');
   return target;
@@ -52,6 +56,7 @@ export function validateDatabaseConfig(input: DatabaseConfig): DatabaseConfig {
   if (!input || !input.host?.trim() || /[\s/\\]/.test(input.host)) throw new Error('请填写数据库主机名或 IP 地址。');
   if (!Number.isInteger(input.port) || input.port < 1 || input.port > 65535) throw new Error('数据库端口无效。');
   if (!input.database?.trim() || !input.user?.trim()) throw new Error('请填写数据库名称和用户名。');
+  if (input.database.includes('\0')) throw new Error('数据库名称无效。');
   return { host: input.host.trim(), port: input.port, database: input.database.trim(), user: input.user.trim(), password: String(input.password || ''), ssl: Boolean(input.ssl), enabled: Boolean(input.enabled) };
 }
 export function sameDatabaseTarget(one: DatabaseConfig, another: DatabaseConfig) {
@@ -113,33 +118,71 @@ export class Database {
     this.config = next;
   }
   async test(config: DatabaseConfig) {
-    const target = validateDatabaseConfig(config);
-    const client = new pg.Client(this.options(target));
+    const serverConfig = validateDatabaseConfig({ ...config, database: maintenanceDatabases[0] });
+    // Some company accounts can only log in to their assigned database.
+    const client = await this.connectToServer(serverConfig, config.database?.trim());
     try {
-      await client.connect();
-      const { rows: [server] } = await client.query<{ database: string; version: string }>(
-        "SELECT current_database() AS database, current_setting('server_version') AS version");
-      const connection = `连接成功，数据库「${server.database}」存在 · PostgreSQL ${server.version}。`;
-      try {
-        const schema = await findWorkspaceSchema(client, false);
-        return `${connection}Schema「${schema.name}」${hasWorkspaceTables(schema) ? '已找到 Ioser 表。' : '缺少部分 Ioser 表。'}`;
-      } catch (error) {
-        if (error instanceof WorkspaceSchemaError) return connection + error.message;
-        throw error;
-      }
-    } catch (error) {
-      if (error instanceof pg.DatabaseError && error.code === '3D000') throw new Error(`数据库「${target.database}」不存在，请核对数据库名称。`);
-      throw error;
+      const { rows: [server] } = await client.query<{ version: string }>("SELECT current_setting('server_version') AS version");
+      return `连接成功 · PostgreSQL ${server.version}。`;
     } finally { await client.end(); }
   }
   connect() { return this.openWorkspace(false); }
   initialize() { return this.openWorkspace(true); }
 
+  private async connectClient(config: DatabaseConfig) {
+    const client = new pg.Client(this.options(config));
+    try { await client.connect(); return client; }
+    catch (error) { await client.end(); throw error; }
+  }
+
+  private async connectToServer(config: DatabaseConfig, fallback?: string) {
+    const databases = new Set(maintenanceDatabases);
+    if (fallback && !fallback.includes('\0')) databases.add(fallback);
+    let failure: unknown;
+    for (const database of databases) {
+      try { return await this.connectClient({ ...config, database }); }
+      catch (error) {
+        if (!databaseConnectionUnavailable(error)) throw error;
+        failure ??= error;
+      }
+    }
+    throw failure;
+  }
+
+  private async createDatabase(config: DatabaseConfig) {
+    const client = await this.connectToServer(config).catch(error => {
+      if (databaseConnectionUnavailable(error)) throw new Error('当前账号无法登录 PostgreSQL 维护数据库，请由管理员创建目标数据库并授权。');
+      throw error;
+    });
+    try {
+      const { rows: [target] } = await client.query<{ exists: boolean; valid: boolean }>(`
+        SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_database WHERE datname::text = $1) AS exists,
+               octet_length($1::text) <= current_setting('max_identifier_length')::int AS valid`, [config.database]);
+      if (target.exists) return;
+      if (!target.valid) throw new Error('数据库名称超过了 PostgreSQL 服务器允许的长度。');
+      await client.query(`CREATE DATABASE ${pg.escapeIdentifier(config.database)}`);
+    } catch (error) {
+      if (error instanceof pg.DatabaseError) {
+        // The name may have been claimed by another client after the existence check.
+        if (error.code === '42P04' || (error.code === '23505' && error.constraint === 'pg_database_datname_index')) return;
+        if (error.code === '42501') throw new Error(`当前账号无法创建数据库「${config.database}」。请使用有 CREATEDB 权限的账号，或由管理员预先创建数据库。`);
+      }
+      throw error;
+    } finally { await client.end(); }
+  }
+
   private async openWorkspace(allowCreate: boolean): Promise<void> {
     if (this.credentialError) throw new Error(this.credentialError);
-    const client = new pg.Client(this.options());
+    const config = this.config;
+    let client: pg.Client | undefined;
     try {
-      await client.connect();
+      try { client = await this.connectClient(config); }
+      catch (error) {
+        if (!(error instanceof pg.DatabaseError) || error.code !== '3D000') throw error;
+        if (!allowCreate) throw new Error(`数据库「${config.database}」不存在。请检查数据库名称，或点击“执行 SQL”创建并初始化。`);
+        await this.createDatabase(config);
+        client = await this.connectClient(config);
+      }
       let schema = await findWorkspaceSchema(client, allowCreate);
       if (await this.workspaceNeedsSetup(client, schema)) {
         // Keep detection and any schema changes serialized across application clients.
@@ -154,7 +197,7 @@ export class Database {
       this.connected = true; this.initialized = true; this.error = undefined;
     } catch (error: any) {
       this.connected = false; this.initialized = false; this.error = error.message; throw error;
-    } finally { await client.end(); }
+    } finally { await client?.end(); }
   }
   private async hasCaseNames(client: pg.ClientBase, schema: string) {
     const { rows } = await client.query<{ count: number }>(`

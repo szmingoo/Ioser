@@ -8,14 +8,15 @@ import { validateBundleId } from './apps';
 import { parseRules, element, swipe, executeExploreAction } from './stability-engine';
 import { captureUiSnapshot, type UiSnapshot } from './ios-ui';
 import { LoginGuide, LoginScreen } from './login-guide';
-import { ExplorationGraph, snapshotKey, exploredControlKey, describeAction, crudStepOfLabel } from './exploration';
+import { CrudGuide } from './crud-guide';
+import { ExplorationGraph, snapshotKey, exploredControlKey, describeAction } from './exploration';
 import { RuleScheduler, snapshotContains, preconditionsSatisfied } from './rule-scheduler';
 import { writeStabilityReport, traceRecords, logTail, type GraphData, type RuleStatistics, type TraceEvent } from './stability-report';
 import { restoreEvidence } from './stability-history';
 import { PerformanceMonitor } from './performance';
 import { FigmaCoverage } from './figma-coverage';
 import { figmaScope } from './figma-catalog';
-import { explorationStillEvents, formatExplorationCrud, type ExplorationCrudStep } from '../shared/exploration';
+import { explorationStillEvents, explorationCrudLabels, validExplorationLogin } from '../shared/exploration';
 import { redact } from './domain';
 import { atomicWrite } from './atomic-write';
 import { collectResponsiveness } from './responsiveness';
@@ -25,7 +26,11 @@ import type { Device, StabilityOptions, StabilitySession, StabilityState, Stabil
 const validId = (id: string) => /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(id);
 const live = (status: StabilitySummary['status']) => ['starting', 'running', 'stopping'].includes(status);
 type Dependencies = { capture?: typeof screenshot; client?: (baseUrl: string, signal: AbortSignal) => WdaClient; maxRecoveries?: number };
-type Active = { summary: StabilitySummary; onPhase?: (phase: 'login' | 'running') => void; controller: AbortController; completion?: Promise<void>; stopped: boolean; graph: ExplorationGraph; rules: RuleStatistics[]; sequence: number; screenshots: number; controls: Set<string> };
+type Active = { summary: StabilitySummary; login?: StabilityOptions['login']; captureAllowed: boolean; onPhase?: (phase: 'login' | 'running') => void; controller: AbortController; completion?: Promise<void>; stopped: boolean; graph: ExplorationGraph; rules: RuleStatistics[]; sequence: number; screenshots: number; controls: Set<string> };
+const loginSecrets = (login: Active['login']) => login ? [login.password, login.username].sort((a, b) => b.length - a.length) : [];
+const evidenceTextKeys = new Set(['title', 'label', 'detail', 'text', 'name', 'ruleName', 'expectedResource']);
+const evidenceJson = (value: unknown, login: Active['login']) => JSON.stringify(value, (key, item) =>
+  typeof item === 'string' && evidenceTextKeys.has(key) ? redact(item, loginSecrets(login)) : item);
 
 export function validateStabilityOptions(value: StabilityOptions, requireLogin = true): StabilityOptions {
   if (!value || typeof value !== 'object') throw new Error('测试配置无效。');
@@ -38,12 +43,13 @@ export function validateStabilityOptions(value: StabilityOptions, requireLogin =
   const result: StabilityOptions = { minutes: value.minutes, throttleMs: value.throttleMs, maxEvents: value.maxEvents, monitorPerformance: value.monitorPerformance, takeScreenshots: value.takeScreenshots ?? false, ...(value.seed === undefined ? {} : { seed: value.seed }) };
   if (value.exploratory === true) {
     result.exploratory = true;
+    result.monitorPerformance = false;
     if (value.exerciseCrud !== undefined && typeof value.exerciseCrud !== 'boolean') throw new Error('新建、保存、编辑和删除选项无效。');
-    if (value.exerciseCrud === true) result.exerciseCrud = true;
+    if (value.exerciseCrud !== false) result.exerciseCrud = true;
     if (value.figmaLink !== undefined && typeof value.figmaLink !== 'string') throw new Error('Figma 链接无效。');
     if (value.figmaLink?.trim()) result.figmaLink = figmaScope(value.figmaLink).link;
     if (requireLogin) {
-      if (!value.login || typeof value.login !== 'object' || typeof value.login.username !== 'string' || typeof value.login.password !== 'string' || !value.login.username.trim() || !value.login.password) throw new Error('探索测试必须填写自动登录账号和密码。');
+      if (!validExplorationLogin(value.login)) throw new Error('探索测试必须填写自动登录账号和密码。');
       result.login = { username: value.login.username.trim(), password: value.login.password };
     }
   }
@@ -75,6 +81,7 @@ export class StabilityRunner {
       try {
         const summary: StabilitySummary = JSON.parse(fs.readFileSync(path.join(this.directory, id, 'session.json'), 'utf8'));
         if (summary.id !== id) continue;
+        delete summary.options.login;
         this.summaries.set(id, summary);
         if (live(summary.status)) {
           summary.status = 'interrupted'; summary.finishedAt = new Date().toISOString(); summary.error = '上次测试因程序退出而中断。已按实际操作轨迹恢复计数；状态图及前置条件累计仅保留最近检查点。';
@@ -96,8 +103,7 @@ export class StabilityRunner {
   private publicSummary(summary: StabilitySummary) {
     const value = structuredClone(summary);
     if (value.options.script) value.options.script.content = '';
-    // Credentials stay in the local session file; never broadcast them over IPC.
-    if (value.options.login) value.options.login = undefined;
+    delete value.options.login;
     return value;
   }
   get active() { return this.current && this.publicSummary(this.current.summary); }
@@ -121,7 +127,9 @@ export class StabilityRunner {
   }
   start(device: Device, packageName: string, options: StabilityOptions, figmaToken = '', purpose?: StabilitySummary['purpose'], onPhase?: Active['onPhase']): StabilitySession {
     if (this.current) throw new Error('已有稳定性测试在运行。');
-    validateBundleId(packageName); options = validateStabilityOptions(options, purpose !== 'security');
+    validateBundleId(packageName);
+    const { login, ...validated } = validateStabilityOptions(options, purpose !== 'security');
+    options = validated;
     // 安全扫描的运行检查复用探索引擎，但不做业务操作验证。
     if (purpose) delete options.exerciseCrud;
     if (options.figmaLink && !figmaToken) throw new Error('请先在 Figma 连接配置中保存访问令牌。');
@@ -132,7 +140,7 @@ export class StabilityRunner {
     fs.mkdirSync(path.join(this.directory, summary.id, 'screenshots'), { recursive: true });
     this.summaries.set(summary.id, summary); this.save(summary);
     if (options.script) fs.writeFileSync(path.join(this.folder(summary.id), 'rules.json'), options.script.content);
-    const active: Active = { summary, onPhase, controller: new AbortController(), stopped: false, graph: new ExplorationGraph(options.seed), sequence: 0, screenshots: 0, controls: new Set(), rules: rules.map(rule => ({ name: rule.name, kind: rule.kind || 'property', preconditions: 0, executed: 0, passes: 0, fails: 0, errors: 0, skipped: 0, interrupted: 0 })) };
+    const active: Active = { summary, login, onPhase, captureAllowed: !login, controller: new AbortController(), stopped: false, graph: new ExplorationGraph(options.seed), sequence: 0, screenshots: 0, controls: new Set(), rules: rules.map(rule => ({ name: rule.name, kind: rule.kind || 'property', preconditions: 0, executed: 0, passes: 0, fails: 0, errors: 0, skipped: 0, interrupted: 0 })) };
     const modelFile = path.join(this.dataPath, 'stability-models', `${packageName}.json`);
     if (fs.existsSync(modelFile)) try {
       if (fs.statSync(modelFile).size > 20 * 1024 * 1024) throw new Error('探索模型超过 20 MB');
@@ -142,7 +150,7 @@ export class StabilityRunner {
     try { this.checkpoint(active); this.publish(summary, '正在连接 WDA…'); }
     catch (error) { this.current = undefined; throw error; }
     active.completion = this.execute(active, figmaToken).catch(error => {
-      summary.status = 'failed'; summary.error = `测试收尾失败：${String(error?.message || error)}`; summary.finishedAt = new Date().toISOString();
+      summary.status = 'failed'; summary.error = `测试收尾失败：${redact(String(error?.message || error), loginSecrets(active.login))}`; summary.finishedAt = new Date().toISOString();
       if (this.current === active) this.current = undefined;
       try { this.checkpoint(active); this.report(summary); this.publish(summary, summary.error); } catch { /* A full disk must not leave the runner permanently busy. */ }
     });
@@ -166,12 +174,10 @@ export class StabilityRunner {
     if (this.current?.summary.id === id) await this.current.completion;
     return this.publicSummary(this.summaries.get(id)!);
   }
-  private save(summary: StabilitySummary) {
-    const { login, ...options } = summary.options;
-    atomicWrite(path.join(this.directory, summary.id, 'session.json'), JSON.stringify({ ...summary, options }));
-  }
+  private save(summary: StabilitySummary) { atomicWrite(path.join(this.directory, summary.id, 'session.json'), JSON.stringify(summary)); }
   private publish(summary: StabilitySummary, message?: string) {
-    const logs = message ? [`${new Date().toISOString()}  ${message.slice(0, 12000)}`] : [];
+    const login = this.current?.summary === summary ? this.current.login : undefined;
+    const logs = message ? [`${new Date().toISOString()}  ${redact(message, loginSecrets(login)).slice(0, 12000)}`] : [];
     if (logs.length) fs.appendFileSync(path.join(this.directory, summary.id, 'events.log'), logs[0] + '\n');
     this.save(summary); this.notify({ session: this.publicSummary(summary), logs });
   }
@@ -179,7 +185,7 @@ export class StabilityRunner {
     Object.assign(active.summary, active.graph.stats());
     const directory = this.folder(active.summary.id);
     for (const [name, value] of [['graph.json', active.graph.serialize()], ['rules-statistics.json', active.rules]] as const) {
-      atomicWrite(path.join(directory, name), JSON.stringify(value));
+      atomicWrite(path.join(directory, name), evidenceJson(value, active.login));
     }
     const modelDirectory = path.join(this.dataPath, 'stability-models'); fs.mkdirSync(modelDirectory, { recursive: true });
     const modelFile = path.join(modelDirectory, `${active.summary.packageName}.json`);
@@ -188,7 +194,8 @@ export class StabilityRunner {
   private async trace(active: Active, value: Omit<TraceEvent, 'sequence' | 'at' | 'step'>, capture = false) {
     const s = active.summary;
     const event: TraceEvent = { ...value, sequence: ++active.sequence, at: new Date().toISOString(), step: value.phase === 'before' ? s.steps + 1 : s.steps, states: active.graph.stats().stateCount, transitions: active.graph.stats().transitionCount, controls: active.controls.size, executedRules: s.ruleExecutions };
-    if (capture && s.options.takeScreenshots) {
+    const issue = s.purpose === 'loop' && (event.type === 'app-exit' || event.outcome === 'failed' || event.outcome === 'error');
+    if (capture && (s.options.takeScreenshots || issue) && active.captureAllowed) {
       try {
         const file = `screenshots/${String(event.sequence).padStart(7, '0')}.png`;
         const image = await this.capture(this.dataPath, s.deviceId);
@@ -202,7 +209,7 @@ export class StabilityRunner {
         this.publish(s, `步骤截图未保存：${String(error?.message || error)}`);
       }
     }
-    fs.appendFileSync(path.join(this.folder(s.id), 'steps.jsonl'), JSON.stringify(event) + '\n');
+    fs.appendFileSync(path.join(this.folder(s.id), 'steps.jsonl'), evidenceJson(event, active.login) + '\n');
   }
   private async execute(active: Active, figmaToken: string) {
     let finishTrace: ReturnType<typeof startResponsivenessTrace> | undefined;
@@ -210,6 +217,37 @@ export class StabilityRunner {
     const scheduler = new RuleScheduler(s.options.seed!);
     let client: WdaClient | undefined;
     const signal = active.controller.signal;
+    const crud = s.options.exerciseCrud ? new CrudGuide() : undefined;
+    const login = active.login;
+    const readUi = async () => {
+      const snapshot = await captureUiSnapshot(client!, true);
+      active.captureAllowed = !login || !new LoginScreen(snapshot).isLoginPage();
+      return snapshot;
+    };
+    const guide = login && new LoginGuide(login.username, login.password, detail => {
+      if (!detail.status) return;
+      const reason = detail.reason && redact(detail.reason, loginSecrets(login));
+      s.loginResult = { status: detail.status, ...(reason ? { reason } : {}) };
+      const label = detail.status === 'submitted' ? '已登录' : detail.status === 'skipped' ? '已跳过' : '失败';
+      this.publish(s, `自动登录：${label}${reason ? `（${reason}）` : ''}`);
+    });
+    const appStatus = async () => {
+      const state = await client!.session<number>('/wda/apps/state', 'POST', { bundleId: s.packageName });
+      if (state < 2) return 'exited';
+      const app = state === 4 ? await client!.request<{ bundleId?: string }>('/wda/activeAppInfo') : undefined;
+      return app?.bundleId === s.packageName ? 'foreground' : 'outside';
+    };
+    const restoreForeground = async () => {
+      active.graph.boundary();
+      await client!.session('/wda/apps/activate', 'POST', { bundleId: s.packageName });
+      if (await appStatus() !== 'foreground') {
+        await delay(250, undefined, { signal });
+        if (await appStatus() !== 'foreground') throw new Error('目标应用未进入前台，停止测试以保护系统界面或其他应用。');
+      }
+      s.foregroundRecoveries = (s.foregroundRecoveries || 0) + 1;
+      await this.trace(active, { type: 'guard', title: '前台保护：已切回目标应用', outcome: 'recovered' });
+      this.publish(s, '前台保护：已切回目标应用。');
+    };
     let deadline = Infinity;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const startTimer = () => {
@@ -221,17 +259,18 @@ export class StabilityRunner {
     if (!s.options.exploratory) startTimer();
     const coverage = s.options.figmaLink ? new FigmaCoverage(this.folder(s.id)) : undefined;
     const sampled = new Map<string, number>();
+    const coverageComplete = () => Boolean(s.figmaCoverage?.total && s.figmaCoverage.covered === s.figmaCoverage.total);
     const sampleCoverage = async (snapshot: UiSnapshot) => {
-      if (!coverage) return false;
+      if (!coverage || !active.captureAllowed) return false;
       const key = snapshotKey(snapshot);
       const previous = sampled.get(key);
-      if (previous !== undefined && s.steps - previous < 20) return false;
+      if (previous !== undefined && s.steps - previous < 20) return coverageComplete();
       sampled.set(key, s.steps);
       const texts = snapshot.nodes.flatMap(node => [node.text, node.description].filter(Boolean));
       const regions = snapshot.nodes.filter(node => node.clickable || node.text || node.description).map(node => node.box);
       try { s.figmaCoverage = await coverage.sample({ event: s.steps, texts, regions }, await this.capture(this.dataPath, s.deviceId)); }
       catch (error) { this.publish(s, `Figma 截图匹配未完成：${redact(String((error as Error).message || error), [figmaToken])}`); }
-      return Boolean(s.figmaCoverage?.total && s.figmaCoverage.covered === s.figmaCoverage.total);
+      return coverageComplete();
     };
     const runRule = async (index: number, snapshot: UiSnapshot): Promise<UiSnapshot> => {
       const rule = rules[index], stats = active.rules[index];
@@ -240,16 +279,31 @@ export class StabilityRunner {
       const executionId = randomUUID(), startSequence = active.sequence + 1;
       const evidence = { ruleName: rule.name, executionId, startSequence };
       await this.trace(active, { type: 'rule', title: `规则开始：${rule.name}`, ...evidence, outcome: 'observed' }, rule.kind !== 'invariant');
+      const checkRuleTarget = async () => {
+        const status = await appStatus();
+        if (status === 'exited') {
+          await recordExit({ ruleName: rule.name });
+          throw Object.assign(new Error('规则执行期间目标应用已退出。'), { name: 'AppExitError' });
+        }
+        if (status !== 'foreground') throw Object.assign(new Error('规则执行期间目标应用离开前台。'), { name: 'AppFocusError' });
+      };
       try {
         for (const action of rule.actions) {
           active.controller.signal.throwIfAborted();
           if (action.type === 'wait') await delay(action.ms, undefined, { signal: active.controller.signal });
-          else if (action.type === 'swipe') await swipe(client!, action.direction);
           else {
-            const id = await element(client!, action.label);
-            if (!id) throw new Error(`找不到控件：${action.label}`);
-            if (action.type === 'tap') await client!.session(`/element/${encodeURIComponent(id)}/click`, 'POST', {});
-            else { await client!.session(`/element/${encodeURIComponent(id)}/clear`, 'POST', {}); await client!.session(`/element/${encodeURIComponent(id)}/value`, 'POST', { value: [...action.text] }); }
+            await checkRuleTarget();
+            if (action.type === 'swipe') await swipe(client!, action.direction);
+            else {
+              const id = await element(client!, action.label);
+              if (!id) throw new Error(`找不到控件：${action.label}`);
+              const route = `/element/${encodeURIComponent(id)}`;
+              if (action.type === 'tap') await client!.session(`${route}/click`, 'POST', {});
+              else {
+                await client!.session(`${route}/clear`, 'POST', {});
+                await client!.session(`${route}/value`, 'POST', { value: [...action.text] });
+              }
+            }
           }
           await this.trace(active, { type: 'rule', title: `${rule.name} · ${action.type}`, ...evidence, action, outcome: 'sent' }, true);
         }
@@ -257,11 +311,8 @@ export class StabilityRunner {
         // interacting property obtains a new hierarchy for its assertions.
         if (rule.actions.length) {
           await delay(s.options.throttleMs, undefined, { signal: active.controller.signal });
-          if (await client!.session<number>('/wda/apps/state', 'POST', { bundleId: s.packageName }) < 2) {
-            await recordExit({ ruleName: rule.name });
-            throw Object.assign(new Error('规则执行后目标应用已退出，无法完成断言。'), { name: 'AppExitError' });
-          }
-          snapshot = await captureUiSnapshot(client!);
+          await checkRuleTarget();
+          snapshot = await readUi();
         }
         const failures = rule.expect.filter(check => snapshotContains(snapshot, check.label) !== check.present)
           .map(check => `${check.label}（预期${check.present ? '存在' : '不存在'}）`);
@@ -281,13 +332,16 @@ export class StabilityRunner {
         if (error.name === 'TimeoutError' || error.name === 'AppExitError') throw error;
         // A failed property may already have changed the page. Never reuse
         // its stale pre-property hierarchy for the next exploration event.
-        snapshot = await captureUiSnapshot(client!);
+        if (error.name === 'AppFocusError') await restoreForeground();
+        else await checkRuleTarget();
+        snapshot = await readUi();
       }
       return snapshot;
     };
     const checkRules = async (snapshot: UiSnapshot) => {
       const executed = new Set<string>();
       for (let chain = 0; chain <= 100; chain++) {
+        if (guide && new LoginScreen(snapshot).isLoginPage()) return snapshot;
         const candidates = scheduler.candidates(rules, active.rules, snapshot);
         for (const [index, rule] of rules.entries()) if (rule.kind === 'invariant' && preconditionsSatisfied(rule, snapshot)) await runRule(index, snapshot);
         const key = snapshotKey(snapshot);
@@ -316,14 +370,52 @@ export class StabilityRunner {
       s.crashCount++;
       await this.trace(active, { type: 'app-exit', title: '目标应用意外退出', action, detail: 'WDA 返回应用未运行；该记录不是已确认的系统崩溃诊断。', outcome: 'observed' }, true);
     };
-    const recordCrud = (label: string) => {
-      if (!s.options.exerciseCrud) return;
-      const step = crudStepOfLabel(label);
-      if (!step) return;
-      const steps = s.crudSteps ??= [];
-      if (steps.includes(step)) return;
-      steps.push(step);
-      this.publish(s, `${step === 'create' ? '新建' : step === 'save' ? '保存' : step === 'edit' ? '编辑' : '删除'}：已通过应用界面验证。`);
+    const ensureForeground = async () => {
+      const status = await appStatus();
+      if (status === 'foreground') return false;
+      if (status === 'exited') {
+        await recordExit();
+        await recover('应用退出后的恢复');
+        if (await appStatus() === 'foreground') return true;
+      }
+      await restoreForeground();
+      return true;
+    };
+    const verifyCrud = async (snapshot: UiSnapshot) => {
+      if (!crud) return;
+      for (const step of crud.observe(snapshot)) {
+        const title = `业务验证 · ${explorationCrudLabels[step]}已验证`;
+        await this.trace(active, { type: 'observe', title, crudStep: step, detail: `测试记录标记：${crud.marker}`, outcome: 'passed' });
+        (s.crudSteps ??= []).push(step);
+        this.publish(s, title);
+      }
+    };
+    const publishCrudIssue = () => {
+      if (!crud?.reason || s.crudIssue) return;
+      s.crudIssue = crud.reason;
+      this.publish(s, `业务验证未完成：${crud.reason}。`);
+    };
+    const advanceLogin = async (snapshot: UiSnapshot) => {
+      if (!guide) return false;
+      if (guide.rearm(snapshot)) {
+        delete s.loginResult;
+        active.onPhase?.('login');
+        this.publish(s, '检测到登录表单再次出现，正在重新自动登录…');
+      }
+      if (guide.done) return false;
+      if (guide.phase === 'wait' && !active.captureAllowed) this.publish(s, '检测到登录页，正在自动填写账号和密码…');
+      active.captureAllowed = false;
+      try { await guide.advance(snapshot, client!); }
+      catch (error) {
+        if (!signal.aborted) s.loginResult = { status: 'failed', reason: redact(String((error as Error)?.message || error), loginSecrets(login)) };
+        throw error;
+      }
+      if (guide.done && guide.status !== 'failed') {
+        active.captureAllowed = true;
+        if (s.status === 'running') active.onPhase?.('running');
+      }
+      if (guide.status === 'failed') throw new Error(`自动登录未完成：${guide.reason || ''}`);
+      return true;
     };
     try {
       if (coverage && s.options.figmaLink) {
@@ -332,21 +424,15 @@ export class StabilityRunner {
         s.figmaCoverage = coverage.progress();
       }
       client = await (this.dependencies.client?.(deviceWdaUrl(this.dataPath, s.deviceId), active.controller.signal) || new WdaClient(deviceWdaUrl(this.dataPath, s.deviceId), active.controller.signal)).connect(s.packageName);
-      const login = s.options.exploratory && s.purpose !== 'security' ? s.options.login : undefined;
-      let guide: LoginGuide | undefined;
-      if (login) {
+      await ensureForeground();
+      if (guide) {
         active.onPhase?.('login');
-        guide = new LoginGuide(login.username, login.password, detail => {
-          if (!detail.status) return;
-          s.loginResult = { status: detail.status, ...(detail.reason ? { reason: detail.reason } : {}) };
-          this.publish(s, `自动登录：${detail.status}${detail.reason ? `（${detail.reason}）` : ''}`);
-        });
-        const initial = await captureUiSnapshot(client);
-        if (new LoginScreen(initial).isLoginPage()) {
-          this.publish(s, '检测到登录页，正在自动填写账号和密码…');
-          await guide.bootstrap(initial, client);
-        } else guide.noteReady();
-        if (guide.done && guide.status === 'failed') throw new Error(`自动登录未完成：${guide.reason || ''}`);
+        while (!guide.done) {
+          await advanceLogin(await readUi());
+          if (guide.done) break;
+          await delay(250, undefined, { signal });
+          await ensureForeground();
+        }
       }
       if (s.purpose !== 'security') finishTrace = startResponsivenessTrace(s.deviceId, s.packageName);
       if (s.options.exploratory) startTimer();
@@ -356,77 +442,101 @@ export class StabilityRunner {
       this.publish(s, `开始状态图探索，随机种子 ${s.options.seed}。`);
       this.publish(s, s.options.takeScreenshots ? '逐步截图已开启，将在报告中保留每步操作截图。' : '逐步截图已关闭。');
       await this.trace(active, { type: 'observe', title: '测试初始页面', outcome: 'observed' }, true);
+      if (guide && rules.length) await checkRules(await readUi());
       while (!active.controller.signal.aborted && Date.now() < deadline && (!s.options.maxEvents || s.steps < s.options.maxEvents)) {
-        const state = await client.session<number>('/wda/apps/state', 'POST', { bundleId: s.packageName });
-        if (state < 2) { await recordExit(); await recover('应用退出后的恢复'); }
-        else if (state !== 4) { this.publish(s, '目标应用离开前台，正在恢复。'); await client.session('/wda/apps/activate', 'POST', { bundleId: s.packageName }); }
-        active.controller.signal.throwIfAborted();
-        if (await client.session<number>('/wda/apps/state', 'POST', { bundleId: s.packageName }) !== 4) throw new Error('目标应用未进入前台，停止探索以避免操作其他应用。');
-        const snapshot = await captureUiSnapshot(client);
-        if (guide) {
-          const screen = new LoginScreen(snapshot);
-          if (guide.done && guide.rearm(snapshot)) this.publish(s, '检测到登录表单再次出现，正在重新自动登录…');
-          if (!guide.done) {
-            // Never hand a credential form to the random explorer. The guide
-            // advances one bounded step per loop and blocks exploration until
-            // it has submitted, skipped, or failed.
-            if (guide.phase === 'wait') {
-              if (screen.isLoginPage()) await guide.bootstrap(snapshot, client);
-              else guide.noteReady();
-            } else await guide.advance(snapshot, client);
-            if (guide.done && guide.status === 'failed') throw new Error(`自动登录未完成：${guide.reason || ''}`);
-            await delay(s.options.throttleMs, undefined, { signal: active.controller.signal });
-            continue;
-          }
+        if (await ensureForeground()) crud?.abandon('应用切回前台，原业务操作上下文已变化');
+        const snapshot = await readUi();
+        if (await advanceLogin(snapshot)) {
+          crud?.abandon('登录表单重新出现');
+          await delay(s.options.throttleMs, undefined, { signal });
+          continue;
         }
+        await verifyCrud(snapshot);
         const before = active.graph.observe(snapshot);
         const previousStateCount = s.steps === 0 ? active.graph.stats().stateCount : s.stateCount || 0;
-        if (await sampleCoverage(snapshot)) { s.finishReason = '已覆盖全部 Figma 设计目标'; break; }
+        if (await sampleCoverage(snapshot) && !crud?.guiding) { s.finishReason = '已覆盖全部 Figma 设计目标'; break; }
         if (active.graph.stats().graphLimited) { s.finishReason = '状态图达到数量上限'; break; }
-        const decision = active.graph.choose(before);
+        const guided = crud?.next(snapshot);
+        if (guided === null) {
+          await delay(Math.min(s.options.throttleMs, 500), undefined, { signal });
+          continue;
+        }
+        publishCrudIssue();
+        const decision = guided ? { action: guided, reason: '业务验证' } : active.graph.choose(before);
+        if (guided) active.graph.boundary();
+        if (s.options.takeScreenshots) await this.trace(active, { type: 'observe', phase: 'before', title: `操作前（计划）：${describeAction(decision.action)}`, state: before.id, action: decision.action, outcome: 'observed' }, true);
+        if (await ensureForeground()) {
+          crud?.abandon('应用切回前台，原业务操作上下文已变化');
+          continue;
+        }
         let actionRecorded = false;
         try {
-          if (s.options.takeScreenshots) await this.trace(active, { type: 'observe', phase: 'before', title: `操作前（计划）：${describeAction(decision.action)}`, state: before.id, action: decision.action, outcome: 'observed' }, true);
           await executeExploreAction(client, decision.action);
           s.steps++;
-          if (decision.action.type !== 'swipe') recordCrud(decision.action.label);
           // Persist acknowledged actions before waits, so cancellation does not erase them.
           await this.trace(active, { type: 'explore', title: describeAction(decision.action), state: before.id, action: decision.action, detail: decision.reason, outcome: 'sent' });
+          if (guided?.type === 'input' && await appStatus() === 'foreground') {
+            try { await client.session('/wda/keyboard/dismiss', 'POST', {}); } catch { /* Keyboard may already be hidden. */ }
+          }
           await delay(s.options.throttleMs, undefined, { signal: active.controller.signal });
           // Check after the last operation too: a max-events boundary must not
           // hide an exit caused by that operation or record SpringBoard as AUT.
-          const appState = await client.session<number>('/wda/apps/state', 'POST', { bundleId: s.packageName });
-          if (appState < 2) {
-            active.graph.record(before, decision.action, undefined, true); actionRecorded = true;
+          const appState = await appStatus();
+          if (appState === 'exited') {
+            if (!guided) active.graph.record(before, decision.action, undefined, true);
+            actionRecorded = true;
+            crud?.abandon('业务操作期间目标应用退出');
             await recordExit(decision.action); active.graph.boundary();
             if (!s.options.maxEvents || s.steps < s.options.maxEvents) await recover('应用退出后的恢复');
             continue;
           }
-          if (appState !== 4) {
-            await this.trace(active, { type: 'explore', title: `${describeAction(decision.action)} · 应用离开前台`, state: before.id, action: decision.action, outcome: 'observed' }, true);
-            active.graph.record(before, decision.action, undefined, true); actionRecorded = true; active.graph.boundary();
-            await client.session('/wda/apps/activate', 'POST', { bundleId: s.packageName });
+          if (appState === 'outside') {
+            await this.trace(active, { type: 'explore', title: `${describeAction(decision.action)} · 应用离开前台`, state: before.id, action: decision.action, outcome: 'observed' });
+            if (!guided) active.graph.record(before, decision.action, undefined, true);
+            actionRecorded = true;
+            crud?.abandon('业务操作期间目标应用离开前台');
+            await restoreForeground();
             continue;
           }
-          const resultSnapshot = await captureUiSnapshot(client);
+          const resultSnapshot = await readUi();
+          if (!active.captureAllowed) {
+            crud?.abandon('登录表单重新出现');
+            active.graph.boundary();
+            continue;
+          }
           const after = active.graph.observe(resultSnapshot);
-          active.graph.record(before, decision.action, after); actionRecorded = true;
+          if (!guided) active.graph.record(before, decision.action, after);
+          actionRecorded = true;
           const control = exploredControlKey(before.id, decision.action);
           if (control) active.controls.add(control);
           await this.trace(active, { type: 'explore', title: describeAction(decision.action), state: before.id, nextState: after.id, action: decision.action, detail: decision.reason, outcome: 'observed' }, true);
-          if (await sampleCoverage(resultSnapshot)) { s.finishReason = '已覆盖全部 Figma 设计目标'; break; }
-        } catch (error) { if (!actionRecorded && !active.controller.signal.aborted) active.graph.record(before, decision.action, undefined, true); throw error; }
+          await verifyCrud(resultSnapshot);
+          if (crud?.pendingDeletion && s.options.maxEvents === s.steps) {
+            await delay(50, undefined, { signal });
+            if (await appStatus() === 'foreground') await verifyCrud(await readUi());
+          }
+          if (await sampleCoverage(resultSnapshot) && !crud?.guiding) { s.finishReason = '已覆盖全部 Figma 设计目标'; break; }
+        } catch (error) {
+          if (guided && !actionRecorded && !signal.aborted && !(error instanceof Error && error.name === 'TimeoutError')) {
+            crud?.abandon('WDA 未能完成业务操作');
+            await this.trace(active, { type: 'observe', title: '业务验证操作失败', detail: String(error), outcome: 'error' });
+            continue;
+          }
+          if (!guided && !actionRecorded && !signal.aborted) active.graph.record(before, decision.action, undefined, true);
+          throw error;
+        }
         if (active.graph.stats().graphLimited) { s.finishReason = '状态图达到数量上限'; break; }
-        if (rules.length) {
-          const ruleSnapshot = await checkRules(await captureUiSnapshot(client));
+        if (rules.length && !guided && !crud?.guiding) {
+          const ruleSnapshot = await checkRules(await readUi());
+          if (!active.captureAllowed) continue;
           active.graph.observe(ruleSnapshot);
           if (await sampleCoverage(ruleSnapshot)) { s.finishReason = '已覆盖全部 Figma 设计目标'; break; }
         }
         if (s.options.exploratory) {
           s.eventsWithoutNewScreen = active.graph.stats().stateCount > previousStateCount ? 0 : (s.eventsWithoutNewScreen || 0) + 1;
-          if (s.eventsWithoutNewScreen === explorationStillEvents) {
+          if (s.eventsWithoutNewScreen >= explorationStillEvents && !crud?.guiding) {
             if (!coverage && s.purpose !== 'loop') { s.finishReason = `连续 ${explorationStillEvents} 个事件未发现新界面`; break; }
-            this.publish(s, `连续 ${explorationStillEvents} 个事件未发现新界面，继续探索 Figma 覆盖目标。`);
+            if (coverage && s.eventsWithoutNewScreen === explorationStillEvents) this.publish(s, `连续 ${explorationStillEvents} 个事件未发现新界面，继续探索 Figma 覆盖目标。`);
           }
         }
         Object.assign(s, active.graph.stats());
@@ -439,11 +549,12 @@ export class StabilityRunner {
       s.finishReason ||= active.stopped ? '用户停止' : s.options.maxEvents && s.steps >= s.options.maxEvents ? '达到探索事件上限' : '达到测试时长';
     } catch (error: any) {
       if (active.stopped) { s.status = 'stopped'; s.finishReason = '用户停止'; }
-      else if (active.controller.signal.aborted && Date.now() >= deadline && s.steps > 0) { s.status = 'completed'; s.finishReason = '达到测试时长'; }
+      else if (active.controller.signal.aborted && Date.now() >= deadline && s.runningAt) { s.status = 'completed'; s.finishReason = '达到测试时长'; }
       else {
-        s.status = 'failed'; s.error = redact(String(error?.message || error), [figmaToken]);
+        const secrets = [figmaToken, ...loginSecrets(login)];
+        s.status = 'failed'; s.error = redact(String(error?.message || error), secrets);
         if (error?.name === 'TimeoutError') s.anrCount++;
-        await this.trace(active, { type: 'error', title: '引擎执行错误', detail: redact(String(error?.stack || error), [figmaToken]), outcome: 'error' }, true);
+        await this.trace(active, { type: 'error', title: '引擎执行错误', detail: redact(String(error?.stack || error), secrets), outcome: 'error' }, true);
       }
     } finally {
       if (timer) clearTimeout(timer);
@@ -454,6 +565,8 @@ export class StabilityRunner {
         s.status = 'stopping';
         this.publish(s, '正在汇总 iOS 系统无响应和动画卡顿数据…');
       }
+      if (crud?.guiding) crud.abandon(`流程中断：${s.finishReason || s.error || '测试结束'}`);
+      publishCrudIssue();
       if (s.performanceId) this.monitor.stop(s.performanceId);
       if (client) try { await client.destroy(); } catch (error: any) { this.publish(s, `会话清理：${error.message}`); }
       if (coverage) { s.figmaCoverage = coverage.progress(); if (s.figmaCoverage.total) coverage.persist(); }

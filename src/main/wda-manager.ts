@@ -10,6 +10,7 @@ import { WdaClient } from './wda';
 
 export class WdaManager {
   private children = new Map<string, ChildProcess>();
+  private stopping = new WeakMap<ChildProcess, Promise<void>>();
   private starting = new Map<string, Promise<Awaited<ReturnType<typeof connectDevice>>>>();
   private allocating: Promise<void> = Promise.resolve();
   constructor(private dataPath: string, private projectPath: string) {}
@@ -50,13 +51,12 @@ export class WdaManager {
     const key = id.toLowerCase();
     const existing = this.children.get(key);
     if (existing) {
-      const devices = await listDevices(this.dataPath);
-      if (devices.some(device => device.id.toLowerCase() === key && device.state === 'device')) return devices;
-      if (this.children.get(key) === existing) {
-        const stopped = once(existing, 'close', { signal: AbortSignal.timeout(5000) });
-        this.stopChild(existing);
-        await stopped.catch(() => { throw new Error('旧的 WDA 进程仍在退出，请稍后重试。'); });
+      if (!this.stopping.has(existing)) {
+        const devices = await listDevices(this.dataPath);
+        if (this.children.get(key) === existing && !this.stopping.has(existing) &&
+            devices.some(device => device.id.toLowerCase() === key && device.state === 'device')) return devices;
       }
+      await this.stopChild(existing);
     }
     await bootSimulator(id, allowBoot);
     const port = await this.reservePort(id), baseUrl = `http://127.0.0.1:${port}`;
@@ -87,11 +87,13 @@ export class WdaManager {
       cwd: sourceCopy, detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, USE_PORT: String(port), USE_IP: '127.0.0.1', MJPEG_SERVER_PORT: String(port + 1) },
     });
     this.children.set(key, child);
-    output.once('error', error => { tail += `\n无法写入 WDA 日志：${error.message}`; exited = true; this.stopChild(child); });
+    output.once('error', error => { tail += `\n无法写入 WDA 日志：${error.message}`; exited = true; void this.stopChild(child).catch(() => undefined); });
     const append = (chunk: Buffer) => { output.write(chunk); tail = (tail + chunk.toString()).slice(-5000); };
     child.stdout?.on('data', append); child.stderr?.on('data', append);
     child.once('error', error => { tail += error.message; exited = true; });
-    child.once('close', () => { exited = true; output.end(); if (this.children.get(key) === child) this.children.delete(key); });
+    const forgetChild = () => { exited = true; if (this.children.get(key) === child) this.children.delete(key); };
+    child.once('exit', forgetChild);
+    child.once('close', () => { forgetChild(); output.end(); });
     try {
       const deadline = Date.now() + 240000;
       while (Date.now() < deadline) {
@@ -104,16 +106,35 @@ export class WdaManager {
         await delay(1000);
       }
       throw new Error('WDA 启动超过 240 秒。请检查数据目录 wda 下的 xcodebuild.log、Xcode 及 iOS Runtime。');
-    } catch (error) { this.stopChild(child); throw error; }
+    } catch (error) { await this.stopChild(child).catch(() => undefined); throw error; }
   }
   private stopChild(child: ChildProcess) {
-    if (!child.pid || child.exitCode !== null) return;
-    try { process.kill(-child.pid, 'SIGTERM'); } catch { child.kill('SIGTERM'); }
+    const pending = this.stopping.get(child);
+    if (pending) return pending;
+    const stopped = this.terminateChild(child).finally(() => this.stopping.delete(child));
+    this.stopping.set(child, stopped);
+    return stopped;
+  }
+  private async terminateChild(child: ChildProcess) {
+    if (!await this.waitForChildExit(child, 'SIGTERM') && !await this.waitForChildExit(child, 'SIGKILL')) {
+      throw new Error('旧的 WDA 进程仍未退出，请退出 Ioser 后重新打开并重试。');
+    }
+    // A descendant can still hold the inherited pipes after xcodebuild exits.
+    child.stdout?.destroy();
+    child.stderr?.destroy();
+  }
+  private async waitForChildExit(child: ChildProcess, signal: NodeJS.Signals) {
+    if (!child.pid || child.exitCode !== null || child.signalCode !== null) return true;
+    const exited = once(child, 'exit', { signal: AbortSignal.timeout(5000) }).then(() => true, () => false);
+    // xcodebuild is spawned in its own process group for the selected simulator.
+    try { process.kill(-child.pid, signal); }
+    catch { try { child.kill(signal); } catch { /* A failed signal is handled by the exit timeout. */ } }
+    return exited;
   }
   isStarting(id: string) { return this.starting.has(id.toLowerCase()); }
-  stop(id: string) {
+  async stop(id: string) {
     const child = this.children.get(id.toLowerCase());
-    if (child) this.stopChild(child);
+    if (child) await this.stopChild(child);
   }
-  stopAll() { for (const child of this.children.values()) this.stopChild(child); }
+  stopAll() { for (const id of this.children.keys()) void this.stop(id).catch(() => undefined); }
 }
