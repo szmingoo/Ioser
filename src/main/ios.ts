@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { xcrun } from './native';
+import { setTimeout as delay } from 'node:timers/promises';
+import { command, xcrun } from './native';
 import { WdaClient, validateWdaAddress } from './wda';
 import type { Device, DeviceLogBuffer, DeviceLogSnapshot } from '../shared/types';
 
@@ -69,36 +70,36 @@ export async function listDevices(dataPath: string): Promise<Device[]> {
   }));
   return devices;
 }
-export async function connectDevice(dataPath: string, address: string, deviceId: string) {
+export async function connectDevice(dataPath: string, address: string, deviceId: string, managed = false) {
   validateSimulatorId(deviceId);
   const wdaUrl = validateWdaAddress(address);
-  const devices = await listDevices(dataPath);
+  const devices = await listSimulators();
   if (!devices.some(item => item.id === deviceId && item.simulatorState === 'Booted')) throw new Error('请先启动所选 Simulator。');
-  const saved = connections(dataPath);
-  if (saved.some(item => item.id !== deviceId && item.wdaUrl === wdaUrl)) throw new Error('此 WDA 地址已绑定其他 Simulator。每台模拟器需要独立端口。');
   const client = new WdaClient(wdaUrl, undefined, 5000);
   await client.request('/status');
   const info = await client.request<{ isSimulator: boolean; simulatorUDID: string }>('/wda/device/info');
   validateWdaSimulatorInfo(info, deviceId);
-  // Verify the server belongs to the selected simulator, not just an open port.
-  const identity = await xcrun(['simctl', 'getenv', deviceId, 'IOSER_WDA_URL']);
-  if (identity.trim() !== wdaUrl) throw new Error('WDA 归属未验证。请在所选模拟器卡片上点击“启动 WDA”。');
+  // Managed addresses come from Ioser's port reservation for this UDID.
+  // Keep the legacy launchd check for a manually supplied, previously unbound URL.
+  if (!managed && !connections(dataPath).some(item => item.id === deviceId && item.wdaUrl === wdaUrl)) {
+    const identity = await xcrun(['simctl', 'getenv', deviceId, 'IOSER_WDA_URL']);
+    if (identity.trim() !== wdaUrl) throw new Error('WDA 归属未验证。请在所选模拟器卡片上点击“启动 WDA”。');
+  }
+  const saved = connections(dataPath);
+  if (saved.some(item => item.id !== deviceId && item.wdaUrl === wdaUrl)) throw new Error('此 WDA 地址已绑定其他 Simulator。每台模拟器需要独立端口。');
   fs.mkdirSync(dataPath, { recursive: true });
   const file = path.join(dataPath, 'simulators.json');
   fs.writeFileSync(file + '.tmp', JSON.stringify([...saved.filter(item => item.id !== deviceId), { id: deviceId, wdaUrl }]));
   fs.renameSync(file + '.tmp', file);
   return listDevices(dataPath);
 }
-export async function bootSimulator(deviceId: string, allowBoot = true) {
+export async function bootSimulator(deviceId: string) {
   validateSimulatorId(deviceId);
-  const all = await listSimulators();
-  const device = all.find(item => item.id === deviceId);
-  if (!device) throw new Error('模拟器不存在或 iOS Runtime 未安装。');
-  if (device.simulatorState !== 'Booted') {
-    if (!allowBoot) throw new Error('请先启动所选 Simulator。');
-    await xcrun(['simctl', 'boot', deviceId], 60000);
-  }
-  await xcrun(['simctl', 'bootstatus', deviceId, ...(allowBoot ? ['-b'] : [])], 600000);
+  await xcrun(['simctl', 'bootstatus', deviceId, '-b'], 600000);
+}
+export async function showSimulator(deviceId: string) {
+  const developerDir = (await command('/usr/bin/xcode-select', ['-p'])).trim();
+  await command('/usr/bin/open', ['-a', path.join(developerDir, 'Applications', 'Simulator.app'), '--args', '-CurrentDeviceUDID', validateSimulatorId(deviceId)]);
 }
 export async function shutdownSimulator(deviceId: string) {
   validateSimulatorId(deviceId);
@@ -106,8 +107,15 @@ export async function shutdownSimulator(deviceId: string) {
   catch (error) {
     const devices = await listSimulators().catch(() => []);
     const device = devices.find(item => item.id.toLowerCase() === deviceId.toLowerCase());
-    if (device?.simulatorState !== 'Shutdown') throw error;
+    if (device?.simulatorState !== 'Shutdown' && device?.simulatorState !== 'Shutting Down') throw error;
   }
+  const deadline = Date.now() + 60000;
+  do {
+    const device = (await listSimulators()).find(item => item.id.toLowerCase() === deviceId.toLowerCase());
+    if (device?.simulatorState === 'Shutdown') return;
+    await delay(500);
+  } while (Date.now() < deadline);
+  throw new Error('模拟器在 60 秒内未完成关机，请查看当前设备状态。');
 }
 export async function screenshot(_dataPath: string, deviceId: string) {
   validateSimulatorId(deviceId);

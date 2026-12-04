@@ -57,6 +57,9 @@
 .installation-app code, .installation-app small { display: block; margin-top: 5px; font-size: 11px; color: #828092; }
 @media (max-width: 1250px) { .installation-actions { grid-template-columns: 1fr; } }
 .simulator-endpoint { display: block; margin-top: 8px; color: #828092; }
+.wda-failure { margin-top: 8px; font-size: 13px; overflow-wrap: anywhere; }
+.wda-failure summary { cursor: pointer; }
+.wda-failure p { white-space: pre-wrap; }
 .info-banner > .tag { flex-shrink: 0; white-space: nowrap; }
 .device-card-tools { margin-top: 12px; }
 

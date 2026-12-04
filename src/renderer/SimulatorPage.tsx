@@ -12,9 +12,17 @@ export function SimulatorPage({ devices, selected, setSelected, busy, refresh, o
   const [task, setTask] = useState('');
   const [draft, setDraft] = useState(settings);
   const [logs, setLogs] = useState<Device>();
+  const awaitingSelection = useRef(new Set<string>());
   const dialogRef = useRef<HTMLDialogElement>(null);
   const orderedDevices = [...devices].sort((a, b) => devicePriority(a) - devicePriority(b));
   useEffect(() => { if (logs) dialogRef.current?.showModal(); }, [logs]);
+  useEffect(() => {
+    const ready = devices.filter(device => awaitingSelection.current.has(device.id) && device.state === 'device');
+    for (const device of devices) {
+      if (device.state === 'device' || device.wdaStartup === 'failed' || device.simulatorState === 'Shutdown') awaitingSelection.current.delete(device.id);
+    }
+    if (ready.length) setSelected(previous => selectedDeviceIds(devices, [...previous, ...ready.map(device => device.id)]));
+  }, [devices, setSelected]);
   async function action(key: string, work: () => Promise<void>) {
     setTask(key); try { await work(); } catch (e) { notice(errorText(e), true); } finally { setTask(''); }
   }
@@ -22,9 +30,9 @@ export function SimulatorPage({ devices, selected, setSelected, busy, refresh, o
     void action(device.id, async () => {
       try {
         const found = await (boot ? window.api.bootSimulator(device.id) : window.api.startWda(device.id));
+        awaitingSelection.current.add(device.id);
         onDevices(found);
-        setSelected(previous => selectedDeviceIds(found, [...previous, device.id]));
-        notice('WDA 已连接，模拟器已选中');
+        notice(boot ? '模拟器已开机' : 'WDA 已连接，模拟器已选中');
       } catch (error) {
         await refresh();
         throw error;
@@ -37,20 +45,22 @@ export function SimulatorPage({ devices, selected, setSelected, busy, refresh, o
     <section className="devices-section"><div className="section-heading"><h2>可用模拟器 <span className="count-pill">{devices.length}</span></h2><span>{selected.length} 台已选中 · 每台执行完整的所选用例</span></div>
       <div className="device-grid">{orderedDevices.map(device => {
         const booted = device.simulatorState === 'Booted';
-        const starting = task === device.id || device.wdaStartup === 'starting';
+        const starting = task === device.id || device.simulatorState === 'Booting' || device.wdaStartup === 'starting';
         const screenshotTask = `screen-${device.id}`;
         const shutdownTask = `shutdown-${device.id}`;
+        const shuttingDown = task === shutdownTask || device.simulatorState === 'Shutting Down';
         return <article key={device.id} className={`device-card ${selected.includes(device.id) ? 'selected' : ''}`}>
           <div className="device-card-top"><span className="device-icon"><MonitorSmartphone size={29}/></span><input type="checkbox" aria-label={`选择实例 ${device.id}`} disabled={device.state !== 'device'} checked={selected.includes(device.id)} onChange={e => setSelected(previous => e.target.checked ? [...previous, device.id] : previous.filter(id => id !== device.id))}/></div>
           <h3>{device.label}</h3><code>{device.id}</code>{device.wdaUrl && <small className="simulator-endpoint">{device.wdaUrl}</small>}
           <div className="device-card-bottom">
-            <span className={`device-state ${device.state === 'device' ? 'online' : ''}`}><span/>{starting ? booted ? '正在启动 WDA…' : '正在启动模拟器…' : device.wdaStartup === 'failed' ? 'WDA 启动失败' : deviceStatus[devicePriority(device)]}</span>
-            {!booted && <button className="text-link" disabled={!!task || starting} onClick={() => start(device, true)}>{starting ? <Loader2 size={14} className="spin"/> : <Play size={14}/>}启动模拟器</button>}
+            <span className={`device-state ${device.state === 'device' ? 'online' : ''}`}><span/>{shuttingDown ? '正在关机…' : starting ? booted ? '正在启动 WDA…' : '正在启动模拟器…' : device.wdaStartup === 'failed' ? 'WDA 启动失败' : deviceStatus[devicePriority(device)]}</span>
+            {!booted && <button className="text-link" disabled={!!task || starting || shuttingDown} onClick={() => start(device, true)}>{starting ? <Loader2 size={14} className="spin"/> : <Play size={14}/>}启动模拟器</button>}
             {booted && <div className="device-card-actions">
               {device.wdaStartup === 'failed' && !starting && <button className="text-link" disabled={!!task} onClick={() => start(device, false)}><Play size={14}/>重试 WDA</button>}
-              <button className="text-link" disabled={!!task || starting} onClick={() => void action(shutdownTask, async () => { onDevices(await window.api.shutdownSimulator(device.id)); notice('模拟器已关机'); })}>{task === shutdownTask ? <Loader2 size={14} className="spin"/> : <Power size={14}/>}关闭模拟器</button>
+              <button className="text-link" disabled={!!task || shuttingDown} onClick={() => void action(shutdownTask, async () => { try { onDevices(await window.api.shutdownSimulator(device.id)); notice('模拟器已关机'); } catch (error) { await refresh(); throw error; } })}>{task === shutdownTask ? <Loader2 size={14} className="spin"/> : <Power size={14}/>}关闭模拟器</button>
             </div>}
           </div>
+          {device.wdaStartup === 'failed' && device.wdaError && <details className="wda-failure"><summary>查看 WDA 失败原因</summary><p>{device.wdaError}</p></details>}
           <div className="device-card-actions device-card-tools" role="group" aria-label="实例诊断">
             <button className="text-link" disabled={!booted || !!task} onClick={() => void action(screenshotTask, async () => onImage({ title: `实时截图 · ${device.label}`, src: await window.api.screenshot(device.id) }))}>{task === screenshotTask ? <Loader2 size={14} className="spin"/> : <MonitorSmartphone size={14}/>}查看截图</button>
             <button className="text-link" disabled={!booted} onClick={() => setLogs(device)}><FileText size={14}/>查看运行日志</button>

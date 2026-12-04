@@ -1,6 +1,7 @@
 node_modules/
 tools/
 dist/
+.workbuddy/
 release/
 /.ioser-runtime/
 .test-data/

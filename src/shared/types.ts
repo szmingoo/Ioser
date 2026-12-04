@@ -6,7 +6,7 @@ import type { LmStudioStartResult, ModelKind, WorkspaceModel } from './model-con
 
 export interface ModelConfig { baseUrl: string; model: string; apiKey: string }
 export interface Settings { model: WorkspaceModel; textModel?: WorkspaceModel; caseTimeout: number; continueOnFailure: boolean; packageName: string; maxConcurrency: number }
-export interface Device { id: string; state: string; label: string; aliases?: string[]; simulatorState?: string; wdaUrl?: string; wdaStartup?: 'starting' | 'failed'; modelIdentifier?: string }
+export interface Device { id: string; state: string; label: string; aliases?: string[]; simulatorState?: string; wdaUrl?: string; wdaStartup?: 'starting' | 'failed'; wdaError?: string; modelIdentifier?: string }
 export interface SimulatorApp { path: string; bundleId: string; name: string; version: string; minimumOS?: string; architectures: string[] }
 export type DeviceLogBuffer = 'recent' | 'crash';
 export interface DeviceLogSnapshot { deviceId: string; buffer: DeviceLogBuffer; text: string; capturedAt: string; truncated: boolean }

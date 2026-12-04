@@ -31,7 +31,7 @@ import { prepareRuntimeProfile } from './profile';
 import { inspectApp, installApp, installedAppBundle, listInstalledApplications, uninstallApp, validateBundleId } from './apps';
 import { WdaManager } from './wda-manager';
 import { configureReportResources } from './kea-report';
-import { deviceWdaUrl, listDevices, listSimulators, readDeviceLogs, screenshot, connectDevice, shutdownSimulator, validateSimulatorId } from './ios';
+import { deviceWdaUrl, listDevices, listSimulators, readDeviceLogs, screenshot, connectDevice, bootSimulator, showSimulator, shutdownSimulator, validateSimulatorId } from './ios';
 import { findDevice, selectedDeviceIds } from '../shared/devices';
 import type { ModelKind, WorkspaceModel } from '../shared/model-config';
 import type { DatabaseConfig, LocalService, PackageOperationResult, SecurityScanInput, Settings, TestCase } from '../shared/types';
@@ -62,7 +62,8 @@ let wdaManager: WdaManager;
 const importedApps = new Set<string>();
 const applicationChanges = new Set<string>();
 const shuttingDownSimulators = new Set<string>();
-const failedWdaStarts = new Set<string>();
+const bootingSimulators = new Set<string>();
+const failedWdaStarts = new Map<string, string>();
 
 const appRoot = path.resolve(__dirname, '..');
 const resourcesRoot = path.resolve(process.resourcesPath);
@@ -96,6 +97,7 @@ async function bootedSimulator(id: string) {
 }
 function checkApplicationChange(id: string) {
   checkSimulatorShutdown(id);
+  if (bootingSimulators.has(id.toLowerCase())) throw new Error('所选模拟器正在开机，请等待完成。');
   if (applicationChanges.has(id.toLowerCase())) throw new Error('所选模拟器正在安装、升级或卸载应用，请等待操作完成。');
   if (regressions?.isUsingDevice(id)) throw new Error('所选模拟器正在录制或回放，请等待结束。');
   if (stabilityLoops?.isUsingDevice(id)) throw new Error('所选模拟器正在运行稳定性测试，请等待结束。');
@@ -108,33 +110,39 @@ function simulatorHasActiveWork(key: string) {
     stabilityRunner.active?.deviceId.toLowerCase() === key || securityScanner.preparingDeviceId?.toLowerCase() === key ||
     performanceMonitor.activeDeviceId?.toLowerCase() === key;
 }
-async function startSimulatorWda(id: string, allowBoot: boolean) {
+async function startSimulatorWda(id: string) {
   const simulatorId = validateSimulatorId(id);
   const key = simulatorId.toLowerCase();
   checkApplicationChange(simulatorId);
   if (simulatorHasActiveWork(key)) throw new Error('请等待所选模拟器上的任务结束后再启动 WDA。');
   failedWdaStarts.delete(key);
-  try { return await wdaManager.start(simulatorId, allowBoot); }
-  catch (error) { failedWdaStarts.add(key); throw error; }
+  try { return await wdaManager.start(simulatorId); }
+  catch (error) {
+    if (!shuttingDownSimulators.has(key)) failedWdaStarts.set(key, error instanceof Error ? error.message : String(error));
+    throw error;
+  }
 }
 async function detectSimulatorConnections() {
   const devices = await listDevices(deviceDataPath);
-  for (const key of failedWdaStarts) {
+  for (const key of failedWdaStarts.keys()) {
     if (!devices.some(device => device.id.toLowerCase() === key && device.simulatorState === 'Booted' && device.state !== 'device')) failedWdaStarts.delete(key);
   }
   if (!closing && !wdaManager.busy) {
     const next = devices.find(device => {
       const key = device.id.toLowerCase();
       return device.simulatorState === 'Booted' && device.state !== 'device' &&
-        !failedWdaStarts.has(key) && !shuttingDownSimulators.has(key) && !applicationChanges.has(key) &&
+        !failedWdaStarts.has(key) && !bootingSimulators.has(key) && !shuttingDownSimulators.has(key) && !applicationChanges.has(key) &&
         !regressions.isUsingDevice(device.id) && !stabilityLoops.isUsingDevice(device.id) && !simulatorHasActiveWork(key);
     });
-    if (next) void startSimulatorWda(next.id, false).catch(() => { /* Keep failures on the device card until the user retries. */ });
+    if (next) void startSimulatorWda(next.id).catch(() => { /* The card displays the failure until the user retries. */ });
   }
+  return withWdaStatus(devices);
+}
+function withWdaStatus(devices: Awaited<ReturnType<typeof listDevices>>) {
   return devices.map(device => {
-    if (device.state === 'device') return device;
-    const wdaStartup = wdaManager.isStarting(device.id) ? 'starting' : failedWdaStarts.has(device.id.toLowerCase()) ? 'failed' : undefined;
-    return { ...device, wdaStartup };
+    if (device.state === 'device' || device.simulatorState !== 'Booted') return device;
+    const wdaError = failedWdaStarts.get(device.id.toLowerCase());
+    return { ...device, wdaStartup: wdaManager.isStarting(device.id) ? 'starting' as const : wdaError ? 'failed' as const : undefined, wdaError };
   });
 }
 async function withApplicationChange<T>(id: string, operation: (device: Awaited<ReturnType<typeof bootedSimulator>>) => Promise<T>) {
@@ -416,25 +424,42 @@ function registerIpc() {
   handle('prompt:open', async () => { const error = await shell.openPath(store.promptPath); if (error) throw new Error(error); });
   handle('devices', detectSimulatorConnections);
   handle('devices:connect', (address, id) => { if (runner.active || stabilityRunner.active || regressions.busy) throw new Error('测试期间不能修改设备连接。'); return connectDevice(dataPath, address, id); });
-  handle('devices:boot', id => startSimulatorWda(id, true));
+  handle('devices:boot', async id => {
+    const simulatorId = validateSimulatorId(id);
+    const key = simulatorId.toLowerCase();
+    checkApplicationChange(simulatorId);
+    if (simulatorHasActiveWork(key)) throw new Error('请等待所选模拟器上的任务结束后再开机。');
+    bootingSimulators.add(key);
+    try {
+      await bootSimulator(simulatorId);
+      failedWdaStarts.delete(key);
+    } finally { bootingSimulators.delete(key); }
+    void startSimulatorWda(simulatorId).catch(() => { /* Report WDA separately from power on. */ });
+    try { await showSimulator(simulatorId); }
+    catch (error) { throw new Error(`模拟器已开机，打开 Simulator 窗口失败：${error instanceof Error ? error.message : error}`); }
+    return withWdaStatus(await listDevices(deviceDataPath));
+  });
   handle('devices:shutdown', async id => {
     const simulatorId = validateSimulatorId(id);
     const key = simulatorId.toLowerCase();
     checkApplicationChange(simulatorId);
-    if (wdaManager.isStarting(simulatorId)) throw new Error('所选模拟器正在启动 WDA，请等待完成。');
     const comparisonId = visualComparisons.activeId;
     const comparing = comparisonId && visualComparisons.list().some(record => record.id === comparisonId && record.deviceId.toLowerCase() === key);
     if (comparing || simulatorHasActiveWork(key)) throw new Error('所选模拟器正在执行测试或采集性能，请等待结束后再关机。');
     shuttingDownSimulators.add(key);
     try {
+      // Powering off can also release a stuck XCTest session. Always finish the
+      // power transition even if xcodebuild did not respond to the first stop.
+      let retryStop = false;
+      try { await wdaManager.stop(simulatorId); } catch { retryStop = true; }
       await shutdownSimulator(simulatorId);
       failedWdaStarts.delete(key);
-      await wdaManager.stop(simulatorId);
+      if (retryStop) await wdaManager.stop(simulatorId);
     }
     finally { shuttingDownSimulators.delete(key); }
     return listDevices(deviceDataPath);
   });
-  handle('devices:wda', id => startSimulatorWda(id, false));
+  handle('devices:wda', startSimulatorWda);
   handle('app:import', async () => {
     const selected = await dialog.showOpenDialog(win, { title: '选择 iOS Simulator 版 .app', properties: ['openFile'], filters: [{ name: 'Simulator 应用', extensions: ['app'] }] });
     if (selected.canceled || !selected.filePaths.length) return null;
@@ -755,5 +780,14 @@ else {
     return win.loadFile(path.join(__dirname, 'index.html'));
   }).catch(error => { dialog.showErrorBox('Ioser 启动失败', error.message); app.quit(); });
   app.on('window-all-closed', () => app.quit());
-  app.on('before-quit', () => { if (!closing && (runner?.active || stabilityRunner?.active || stabilityLoops?.busy || securityScanner?.active || regressions?.busy)) return; appVersionDiff.cancel(); void regressions?.close(); performanceMonitor?.stopActive(); wdaManager?.stopAll(); });
+  let wdaClosed = false;
+  let quitCleanup: Promise<void> | undefined;
+  app.on('will-quit', event => {
+    if (wdaClosed || !wdaManager) return;
+    event.preventDefault();
+    if (quitCleanup) return;
+    closing = true;
+    appVersionDiff.cancel(); void regressions?.close(); performanceMonitor?.stopActive();
+    quitCleanup = wdaManager.close().finally(() => { wdaClosed = true; app.quit(); });
+  });
 }
