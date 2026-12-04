@@ -18,12 +18,14 @@ import { figmaScope } from './figma-catalog';
 import { explorationStillEvents, formatExplorationCrud, type ExplorationCrudStep } from '../shared/exploration';
 import { redact } from './domain';
 import { atomicWrite } from './atomic-write';
+import { collectResponsiveness } from './responsiveness';
+import { startResponsivenessTrace } from './responsiveness-trace';
 import type { Device, StabilityOptions, StabilitySession, StabilityState, StabilitySummary, StabilityUpdate } from '../shared/types';
 
 const validId = (id: string) => /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(id);
 const live = (status: StabilitySummary['status']) => ['starting', 'running', 'stopping'].includes(status);
 type Dependencies = { capture?: typeof screenshot; client?: (baseUrl: string, signal: AbortSignal) => WdaClient; maxRecoveries?: number };
-type Active = { summary: StabilitySummary; controller: AbortController; completion?: Promise<void>; stopped: boolean; graph: ExplorationGraph; rules: RuleStatistics[]; sequence: number; screenshots: number; controls: Set<string> };
+type Active = { summary: StabilitySummary; onPhase?: (phase: 'login' | 'running') => void; controller: AbortController; completion?: Promise<void>; stopped: boolean; graph: ExplorationGraph; rules: RuleStatistics[]; sequence: number; screenshots: number; controls: Set<string> };
 
 export function validateStabilityOptions(value: StabilityOptions, requireLogin = true): StabilityOptions {
   if (!value || typeof value !== 'object') throw new Error('测试配置无效。');
@@ -117,9 +119,9 @@ export class StabilityRunner {
     if (!fs.existsSync(file)) throw new Error('报告尚未生成。');
     return file;
   }
-  start(device: Device, packageName: string, options: StabilityOptions, figmaToken = '', purpose?: StabilitySummary['purpose']): StabilitySession {
+  start(device: Device, packageName: string, options: StabilityOptions, figmaToken = '', purpose?: StabilitySummary['purpose'], onPhase?: Active['onPhase']): StabilitySession {
     if (this.current) throw new Error('已有稳定性测试在运行。');
-    validateBundleId(packageName); options = validateStabilityOptions(options, !purpose);
+    validateBundleId(packageName); options = validateStabilityOptions(options, purpose !== 'security');
     // 安全扫描的运行检查复用探索引擎，但不做业务操作验证。
     if (purpose) delete options.exerciseCrud;
     if (options.figmaLink && !figmaToken) throw new Error('请先在 Figma 连接配置中保存访问令牌。');
@@ -130,7 +132,7 @@ export class StabilityRunner {
     fs.mkdirSync(path.join(this.directory, summary.id, 'screenshots'), { recursive: true });
     this.summaries.set(summary.id, summary); this.save(summary);
     if (options.script) fs.writeFileSync(path.join(this.folder(summary.id), 'rules.json'), options.script.content);
-    const active: Active = { summary, controller: new AbortController(), stopped: false, graph: new ExplorationGraph(options.seed), sequence: 0, screenshots: 0, controls: new Set(), rules: rules.map(rule => ({ name: rule.name, kind: rule.kind || 'property', preconditions: 0, executed: 0, passes: 0, fails: 0, errors: 0, skipped: 0, interrupted: 0 })) };
+    const active: Active = { summary, onPhase, controller: new AbortController(), stopped: false, graph: new ExplorationGraph(options.seed), sequence: 0, screenshots: 0, controls: new Set(), rules: rules.map(rule => ({ name: rule.name, kind: rule.kind || 'property', preconditions: 0, executed: 0, passes: 0, fails: 0, errors: 0, skipped: 0, interrupted: 0 })) };
     const modelFile = path.join(this.dataPath, 'stability-models', `${packageName}.json`);
     if (fs.existsSync(modelFile)) try {
       if (fs.statSync(modelFile).size > 20 * 1024 * 1024) throw new Error('探索模型超过 20 MB');
@@ -164,7 +166,10 @@ export class StabilityRunner {
     if (this.current?.summary.id === id) await this.current.completion;
     return this.publicSummary(this.summaries.get(id)!);
   }
-  private save(summary: StabilitySummary) { atomicWrite(path.join(this.directory, summary.id, 'session.json'), JSON.stringify(summary)); }
+  private save(summary: StabilitySummary) {
+    const { login, ...options } = summary.options;
+    atomicWrite(path.join(this.directory, summary.id, 'session.json'), JSON.stringify({ ...summary, options }));
+  }
   private publish(summary: StabilitySummary, message?: string) {
     const logs = message ? [`${new Date().toISOString()}  ${message.slice(0, 12000)}`] : [];
     if (logs.length) fs.appendFileSync(path.join(this.directory, summary.id, 'events.log'), logs[0] + '\n');
@@ -200,6 +205,7 @@ export class StabilityRunner {
     fs.appendFileSync(path.join(this.folder(s.id), 'steps.jsonl'), JSON.stringify(event) + '\n');
   }
   private async execute(active: Active, figmaToken: string) {
+    let finishTrace: ReturnType<typeof startResponsivenessTrace> | undefined;
     const s = active.summary, rules = s.options.script ? parseRules(s.options.script.content) : [];
     const scheduler = new RuleScheduler(s.options.seed!);
     let client: WdaClient | undefined;
@@ -326,9 +332,10 @@ export class StabilityRunner {
         s.figmaCoverage = coverage.progress();
       }
       client = await (this.dependencies.client?.(deviceWdaUrl(this.dataPath, s.deviceId), active.controller.signal) || new WdaClient(deviceWdaUrl(this.dataPath, s.deviceId), active.controller.signal)).connect(s.packageName);
-      const login = s.options.exploratory && !s.purpose ? s.options.login : undefined;
+      const login = s.options.exploratory && s.purpose !== 'security' ? s.options.login : undefined;
       let guide: LoginGuide | undefined;
       if (login) {
+        active.onPhase?.('login');
         guide = new LoginGuide(login.username, login.password, detail => {
           if (!detail.status) return;
           s.loginResult = { status: detail.status, ...(detail.reason ? { reason: detail.reason } : {}) };
@@ -341,8 +348,10 @@ export class StabilityRunner {
         } else guide.noteReady();
         if (guide.done && guide.status === 'failed') throw new Error(`自动登录未完成：${guide.reason || ''}`);
       }
+      if (s.purpose !== 'security') finishTrace = startResponsivenessTrace(s.deviceId, s.packageName);
       if (s.options.exploratory) startTimer();
       s.status = 'running'; s.runningAt = new Date().toISOString();
+      active.onPhase?.('running');
       if (s.options.monitorPerformance) s.performanceId = this.monitor.start({ id: s.deviceId, label: s.deviceLabel, state: 'device' }, s.packageName).id;
       this.publish(s, `开始状态图探索，随机种子 ${s.options.seed}。`);
       this.publish(s, s.options.takeScreenshots ? '逐步截图已开启，将在报告中保留每步操作截图。' : '逐步截图已关闭。');
@@ -416,7 +425,7 @@ export class StabilityRunner {
         if (s.options.exploratory) {
           s.eventsWithoutNewScreen = active.graph.stats().stateCount > previousStateCount ? 0 : (s.eventsWithoutNewScreen || 0) + 1;
           if (s.eventsWithoutNewScreen === explorationStillEvents) {
-            if (!coverage) { s.finishReason = `连续 ${explorationStillEvents} 个事件未发现新界面`; break; }
+            if (!coverage && s.purpose !== 'loop') { s.finishReason = `连续 ${explorationStillEvents} 个事件未发现新界面`; break; }
             this.publish(s, `连续 ${explorationStillEvents} 个事件未发现新界面，继续探索 Figma 覆盖目标。`);
           }
         }
@@ -438,10 +447,19 @@ export class StabilityRunner {
       }
     } finally {
       if (timer) clearTimeout(timer);
+      const finishedAt = new Date().toISOString();
+      const outcome = s.status;
+      const diagnostics = s.purpose !== 'security' ? collectResponsiveness(s.deviceId, s.packageName, s.startedAt, finishedAt, finishTrace) : undefined;
+      if (diagnostics) {
+        s.status = 'stopping';
+        this.publish(s, '正在汇总 iOS 系统无响应和动画卡顿数据…');
+      }
       if (s.performanceId) this.monitor.stop(s.performanceId);
       if (client) try { await client.destroy(); } catch (error: any) { this.publish(s, `会话清理：${error.message}`); }
       if (coverage) { s.figmaCoverage = coverage.progress(); if (s.figmaCoverage.total) coverage.persist(); }
-      s.finishedAt = new Date().toISOString();
+      if (diagnostics) s.responsiveness = await diagnostics;
+      s.finishedAt = finishedAt;
+      s.status = outcome;
       active.graph.boundary();
       await this.trace(active, { type: 'observe', title: `测试结束：${s.status}`, outcome: 'observed' }, true);
       this.checkpoint(active); this.report(s); this.publish(s, `测试结束：${s.status}，报告已保存。`);

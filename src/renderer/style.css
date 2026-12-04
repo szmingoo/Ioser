@@ -177,3 +177,7 @@
 
 .package-picker-input.has-clear input{padding-right:60px}
 .package-picker-input .package-picker-clear{right:30px}
+
+
+.loop-timing { margin: 8px 0 15px; color: #62566f; }
+.loop-timing summary { cursor: pointer; margin-bottom: 10px; }

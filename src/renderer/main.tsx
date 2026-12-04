@@ -12,6 +12,8 @@ import { PerformancePage } from './PerformancePage';
 import { SecurityConfigPage } from './SecurityConfigPage';
 import { SecurityPage } from './SecurityPage';
 import { StabilityPage } from './StabilityPage';
+import { StabilityLoopPage } from './StabilityLoopPage';
+import type { StabilityLoopRecord } from '../shared/stability-loop';
 import { createRoot } from 'react-dom/client';
 import { Activity, ArrowRight, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Code2, FileCode2, FileText, FolderOpen, Layers3, Loader2, MonitorSmartphone, CircleDot, Pencil, Play, Plus, PlugZap, RefreshCw, Search, Settings2, ShieldAlert, ShieldCheck, Sparkles, Square, Trash2, Upload, WandSparkles, X, XCircle } from 'lucide-react';
 import type { LocalService, AppState, Project, Settings, Device, Run, TestCase, StabilitySummary, SecurityScan } from '../shared/types';
@@ -43,6 +45,8 @@ function App() {
   const [deploymentRevisions, setDeploymentRevisions] = useState<Partial<Record<LocalService, number>>>({});
   const [securityRun, setSecurityRun] = useState<SecurityScan>();
   const [stabilityRun, setStabilityRun] = useState<StabilitySummary>();
+  const [stabilityLoop, setStabilityLoop] = useState<StabilityLoopRecord>();
+  const [stabilityTab, setStabilityTab] = useState<'standard' | 'loop'>('standard');
   const liveTestPage = stabilityRun?.options.exploratory ? 'exploration' : 'stability';
   const liveTestName = liveTestPage === 'exploration' ? '探索性测试' : '稳定性测试';
   const [toast, setToast] = useState<{ text: string; error?: boolean }>();
@@ -139,9 +143,15 @@ function App() {
   useEffect(() => { try { localStorage.setItem('ioser.sidebarCollapsed', String(sidebarCollapsed)); } catch { /* Navigation remains usable when preferences cannot be saved. */ } }, [sidebarCollapsed]);
   useEffect(() => {
     let updated = false;
-    const unsubscribe = api.onStability(update => { updated = true; setStabilityRun(['starting', 'running', 'stopping'].includes(update.session.status) ? update.session : undefined); });
+    const unsubscribe = api.onStability(update => { if (update.session.purpose) return; updated = true; setStabilityRun(['starting', 'running', 'stopping'].includes(update.session.status) ? update.session : undefined); });
     void api.stabilityState().then(next => { if (!updated) setStabilityRun(next.sessions.find(item => !item.purpose && item.id === next.activeId)); }).catch(() => {});
     return unsubscribe;
+  }, []);
+  useEffect(() => {
+    let updated = false;
+    const unsubscribe = api.onStabilityLoop(record => { updated = true; setStabilityLoop(record.status === 'running' ? record : undefined); });
+    void api.stabilityLoopList().then(records => { if (!updated) setStabilityLoop(records.find(record => record.status === 'running')); }).catch(() => undefined);
+    return () => { updated = true; unsubscribe(); };
   }, []);
   useEffect(() => {
     let updated = false;
@@ -156,7 +166,7 @@ function App() {
   const { project, settings, runs } = state;
   const latestRun = activeRun || runs[0];
   const running = latestRun?.status === 'running';
-  const deviceTestBusy = Boolean(stabilityRun || securityRun?.runtime);
+  const deviceTestBusy = Boolean(stabilityRun || stabilityLoop || securityRun?.runtime);
   const readyDevices = devices.filter(d => d.state === 'device' && selectedDevices.includes(d.id));
   const latestBatch = runs.find(r => r.kind === 'batch' && r.status !== 'running');
   const filtered = project.cases.filter(c => `${c.id} ${c.name} ${c.steps} ${c.expected}`.toLowerCase().includes(search.toLowerCase()));
@@ -227,7 +237,8 @@ function App() {
     <div className="workspace">
       <header className="topbar"><div className="topbar-left"><div className="breadcrumb">工作空间 <ChevronRight size={14}/> {['models', 'devices', 'database', 'minio-config', 'security-config', 'figma'].includes(page) && <>项目设置 <ChevronRight size={14}/></>}<span>{{ cases: '测试用例', regression: '录制回放', 'app-diff': '版本差异', 'minio-config': 'MinIO 连接配置', installation: '安装升级', security: '安全扫描', stability: '稳定性测试', exploration: '探索性测试', visual: 'UI 对比', figma: 'Figma 连接配置', performance: '性能监控', models: '模型配置', devices: '模拟器配置', database: '数据库配置', 'security-config': 'MobSF 连接配置' }[page]}</span></div></div><div className="top-status"><span className={`status-dot ${running || stabilityRun ? 'pulse' : ''}`}/>{running ? '测试执行中' : stabilityRun ? liveTestName + '中' : state.database.config.enabled ? '数据库工作空间' : '本地工作空间'}<span className="top-divider"/><ShieldCheck size={15}/><span>{state.database.config.enabled ? '数据集中保存' : '数据本地保存'}</span></div></header>
       {running && <RunProgressBanner run={latestRun} onOpen={() => setRunOpen(true)}/>}
-      {stabilityRun && <div className="run-banner stability-banner"><div className="run-banner-heading"><ShieldCheck size={16}/><strong>{liveTestName}{stabilityRun.status === 'starting' ? '准备中' : stabilityRun.status === 'stopping' ? '停止并保存中' : '执行中'}</strong><span>{stabilityRun.packageName} · {stabilityRun.deviceId}</span><b>{stabilityRun.steps} 个探索事件</b><button className="button" onClick={() => setPage(liveTestPage)}>查看测试进度<ArrowRight size={13}/></button></div></div>}
+      {stabilityRun && <div className="run-banner stability-banner"><div className="run-banner-heading"><ShieldCheck size={16}/><strong>{liveTestName}{stabilityRun.status === 'starting' ? '准备中' : stabilityRun.status === 'stopping' ? '停止并保存中' : '执行中'}</strong><span>{stabilityRun.packageName} · {stabilityRun.deviceId}</span><b>{stabilityRun.steps} 个探索事件</b><button className="button" onClick={() => { if (liveTestPage === 'stability') setStabilityTab('standard'); setPage(liveTestPage); }}>查看测试进度<ArrowRight size={13}/></button></div></div>}
+      {stabilityLoop && <div className="run-banner stability-banner"><div className="run-banner-heading"><ShieldCheck size={16}/><strong>稳定性测试进行中</strong><span>{stabilityLoop.packageName} · {stabilityLoop.deviceLabel}</span><button className="button" onClick={() => { setStabilityTab('loop'); setPage('stability'); }}>查看测试进度<ArrowRight size={13}/></button></div></div>}
       {securityRun && <div className="run-banner security-banner"><div className="run-banner-heading"><ShieldAlert size={16}/><strong>iOS 安全扫描进行中</strong><span>{securityRun.fileName}</span><button className="button" onClick={() => setPage('security')}>查看扫描进度<ArrowRight size={13}/></button></div></div>}
       <main className="content">
       {(state.credentialWarnings || []).map(warning => <div key={warning} className="error-banner credential-warning" role="alert">{warning}<button className="text-link" onClick={() => setPage('models')}>前往模型配置</button></div>)}
@@ -258,7 +269,12 @@ function App() {
       {page === 'security' && <SecurityPage otherRunning={Boolean(running || stabilityRun)} notice={notice} devices={devices} devicesBusy={deviceBusy} refreshDevices={refreshDevices} deploying={!!deploying.mobsf} deploymentRevision={deploymentRevisions.mobsf ?? 0} onConfigure={() => setPage('security-config')}/>}
       {page === 'security-config' && <SecurityConfigPage key="mobsf" running={Boolean(securityRun)} deploying={!!deploying.mobsf} deploymentRevision={deploymentRevisions.mobsf ?? 0} onDeploy={() => void deploy('mobsf')} notice={notice}/>}
       {page === 'performance' && <PerformancePage devices={devices} devicesBusy={deviceBusy} refreshDevices={refreshDevices} preferredPackage={settings.packageName} notice={notice}/>}
-      {(page === 'stability' || page === 'exploration') && <StabilityPage key={page} exploratory={page === 'exploration'} otherRunning={Boolean(running || securityRun?.runtime || stabilityRun && liveTestPage !== page)} devices={devices} devicesBusy={deviceBusy} refreshDevices={refreshDevices} preferredPackage={settings.packageName} notice={notice}/>}
+      {page === 'stability' && <div className="visual-tabs" role="group" aria-label="稳定性测试方式">
+        <button type="button" className={stabilityTab === 'loop' ? 'active' : ''} aria-pressed={stabilityTab === 'loop'} onClick={() => setStabilityTab('loop')}>循环与定时测试{stabilityLoop ? ' · 运行中' : ''}</button>
+        <button type="button" className={stabilityTab === 'standard' ? 'active' : ''} aria-pressed={stabilityTab === 'standard'} onClick={() => setStabilityTab('standard')}>WDA 自动探索</button>
+      </div>}
+      {page === 'stability' && stabilityTab === 'loop' && <StabilityLoopPage devices={devices} preferred={selectedDevices} preferredPackage={settings.packageName} otherRunning={Boolean(running || stabilityRun || securityRun?.runtime)} notice={notice}/>}
+      {(page === 'exploration' || page === 'stability' && stabilityTab === 'standard') && <StabilityPage key={page} exploratory={page === 'exploration'} otherRunning={Boolean(running || stabilityLoop || securityRun?.runtime || stabilityRun && liveTestPage !== page)} devices={devices} devicesBusy={deviceBusy} refreshDevices={refreshDevices} preferredPackage={settings.packageName} notice={notice}/>}
       {page === 'regression' && <RegressionPage devices={devices} preferred={selectedDevices} devicesBusy={deviceBusy} refreshDevices={refreshDevices} configure={() => setPage('minio-config')}/>}
       <div hidden={page !== 'app-diff'}><AppVersionDiffPage/></div>
       {page === 'minio-config' && <MinioConfigPage/>}

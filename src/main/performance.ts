@@ -12,7 +12,7 @@ export class PerformanceMonitor {
   private summaries = new Map<string, PerformanceSummary>();
   private active?: Active;
 
-  constructor(dataPath: string, private deviceDataPath: string, private notify: (update: PerformanceUpdate) => void, private probe = readPerformance, private intervalMs = 2000) {
+  constructor(dataPath: string, private deviceDataPath: string, private notify: (update: PerformanceUpdate) => void, private probe = readPerformance, private intervalMs = 2000, private keepSampling = false) {
     this.directory = path.join(dataPath, 'performance');
     fs.mkdirSync(this.directory, { recursive: true });
     for (const file of fs.readdirSync(this.directory)) {
@@ -96,6 +96,7 @@ export class PerformanceMonitor {
     summary.peakMemoryPssMb = Math.max(summary.peakMemoryPssMb ?? 0, point.memoryPssMb);
   }
   private async sample(active: Active) {
+    const started = performance.now();
     try {
       const reading = await this.probe(this.deviceDataPath, active.summary.deviceId, active.summary.packageName, active.controller.signal);
       if (this.active !== active) return;
@@ -103,16 +104,24 @@ export class PerformanceMonitor {
       // Only samples collected after Start and before Stop belong to this record.
       fs.appendFileSync(this.file(active.summary.id, 'jsonl'), JSON.stringify(point) + '\n', 'utf8');
       active.previous = reading; this.count(active.summary, point);
+      delete active.summary.error;
       this.notify({ session: structuredClone(active.summary), sample: point });
-      active.timer = setTimeout(() => void this.sample(active), this.intervalMs);
     } catch (error: any) {
-      if (this.active === active) this.finish(active, 'failed', String(error?.message || error));
+      if (this.active !== active) return;
+      const message = String(error?.message || error);
+      if (!this.keepSampling) { this.finish(active, 'failed', message); return; }
+      active.previous = undefined;
+      active.summary.error = message;
+      active.summary.sampleFailures = (active.summary.sampleFailures ?? 0) + 1;
+      this.notify({ session: structuredClone(active.summary) });
     }
+    if (this.active === active) active.timer = setTimeout(() => void this.sample(active), Math.max(0, this.intervalMs - (performance.now() - started)));
   }
   private finish(active: Active, status: PerformanceSummary['status'], error?: string) {
     clearTimeout(active.timer); active.controller.abort(); this.active = undefined;
     active.summary.status = status; active.summary.stoppedAt = new Date().toISOString();
-    if (error) active.summary.error = error; else delete active.summary.error;
+    if (error) active.summary.error = error;
+    else if (!this.keepSampling) delete active.summary.error;
     try { this.save(active.summary); }
     catch (cause: any) { active.summary.status = 'failed'; active.summary.error = `保存监控记录失败：${cause.message}`; }
     this.notify({ session: structuredClone(active.summary) });

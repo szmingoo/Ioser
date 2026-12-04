@@ -43,6 +43,8 @@ export async function readPerformance(_dataPath: string, deviceId: string, bundl
   }
   return { at: Date.now(), ...metrics, totalMemoryKb: os.totalmem() / 1024, processCount: metrics.processes.length, cpuCount: Math.max(1, os.cpus().length), incomplete: metrics.processes.length > 0 && metrics.processes.length !== pids.length };
 }
+export const processIdentities = (reading: PerformanceReading) => reading.processes.map(item => `${item.pid}:${item.startedAt}`).sort();
+
 export function performancePoint(current: PerformanceReading, previous: PerformanceReading | undefined, startedAt: number): PerformancePoint {
   let cpuPercent: number | null = current.processes.length || current.incomplete ? null : 0;
   if (previous && !current.incomplete && !previous.incomplete && current.at > previous.at && current.cpuCount === previous.cpuCount && current.processes.length && current.processes.length === previous.processes.length) {
@@ -54,5 +56,6 @@ export function performancePoint(current: PerformanceReading, previous: Performa
   }
   // memoryPssMb is retained in the storage schema; on Simulator its value is RSS, never Android PSS.
   return { at: current.at, elapsedMs: Math.max(0, current.at - startedAt), cpuPercent, memoryPssMb: current.rssKb / 1024,
-    memoryPercent: current.rssKb / current.totalMemoryKb * 100, processCount: current.processCount };
+    memoryPercent: current.rssKb / current.totalMemoryKb * 100, processCount: current.processCount,
+    ...(!current.incomplete && current.processCount > 0 ? { processIdentities: processIdentities(current) } : {}) };
 }

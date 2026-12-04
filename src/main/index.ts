@@ -10,6 +10,9 @@ import path from 'node:path';
 import { Store } from './store';
 import { Runner } from './runner';
 import { Database, defaultDatabaseConfig, sameDatabaseTarget } from './database';
+import { StabilityLoops, validateStabilityLoop } from './stability-loop';
+import { renderStabilityLoopReport } from './stability-loop-report';
+import type { StabilityLoopInput } from '../shared/stability-loop';
 import { PerformanceMonitor } from './performance';
 import { SecurityScanner } from './security';
 import { SecurityConfiguration } from './security-config';
@@ -51,6 +54,7 @@ const appVersionDiff = new AppVersionDiff();
 let securityConfiguration: SecurityConfiguration;
 let serviceConnections: ServiceConnections;
 let stabilityRunner: StabilityRunner;
+let stabilityLoops: StabilityLoops;
 let stabilityRules: StabilityRules;
 let generation: AbortController | undefined;
 let closing = false;
@@ -94,6 +98,7 @@ function checkApplicationChange(id: string) {
   checkSimulatorShutdown(id);
   if (applicationChanges.has(id.toLowerCase())) throw new Error('所选模拟器正在安装、升级或卸载应用，请等待操作完成。');
   if (regressions?.isUsingDevice(id)) throw new Error('所选模拟器正在录制或回放，请等待结束。');
+  if (stabilityLoops?.isUsingDevice(id)) throw new Error('所选模拟器正在运行稳定性测试，请等待结束。');
 }
 function checkSimulatorShutdown(id: string) {
   if (shuttingDownSimulators.has(id.toLowerCase())) throw new Error('所选模拟器正在关机，请等待完成。');
@@ -122,7 +127,7 @@ async function detectSimulatorConnections() {
       const key = device.id.toLowerCase();
       return device.simulatorState === 'Booted' && device.state !== 'device' &&
         !failedWdaStarts.has(key) && !shuttingDownSimulators.has(key) && !applicationChanges.has(key) &&
-        !regressions.isUsingDevice(device.id) && !simulatorHasActiveWork(key);
+        !regressions.isUsingDevice(device.id) && !stabilityLoops.isUsingDevice(device.id) && !simulatorHasActiveWork(key);
     });
     if (next) void startSimulatorWda(next.id, false).catch(() => { /* Keep failures on the device card until the user retries. */ });
   }
@@ -148,6 +153,14 @@ function applicationTargets(input: unknown) {
   const ids = input.map(id => validateSimulatorId(id));
   if (new Set(ids.map(id => id.toLowerCase())).size !== ids.length) throw new Error('模拟器不能重复选择。');
   return ids;
+}
+function savedStabilityRule(packageName: string) {
+  validatePackageName(packageName);
+  const saved = stabilityRules.read(packageName);
+  if (saved !== undefined) return saved;
+  const previous = stabilityRunner.state().sessions.find(item => item.packageName === packageName && item.options.script);
+  const script = previous && stabilityRunner.read(previous.id).options.script;
+  return script ? stabilityRules.save(packageName, script) : null;
 }
 async function eachApplicationTarget(ids: string[], operation: (id: string) => Promise<unknown>): Promise<PackageOperationResult[]> {
   return Promise.all(ids.map(async deviceId => {
@@ -253,6 +266,45 @@ function registerIpc() {
     }
     return device;
   };
+  handle('stability-loop:list', () => stabilityLoops.list());
+  handle('stability-loop:start', async (input: StabilityLoopInput) => {
+    validateStabilityLoop(input);
+    const device = await recordingTarget(input.deviceId, input.packageName);
+    const secrets = [store.settings.model.apiKey, minioConfiguration.current().secretKey, figmaConfiguration.token];
+    if (simulatorHasActiveWork(device.id.toLowerCase())) throw new Error('请等待所选模拟器上的现有任务结束。');
+    if (input.mode === 'script') {
+      const script = regressions.state().rows.find(row => row.id === input.scriptId && row.status === 'ready');
+      if (!script) throw new Error('请选择已同步的录制脚本。');
+      return stabilityLoops.start(input, device, script.name, { mode: 'script', baseUrl: deviceWdaUrl(deviceDataPath, device.id),
+        timeout: Math.round(store.settings.caseTimeout * 1000), load: () => regressions.yaml(script.id) }, secrets);
+    }
+    if (stabilityRunner.active || securityScanner.activeRuntimeDeviceId) throw new Error('请等待现有 WDA 探索结束。');
+    const options = validateStabilityOptions({ ...input.options, exploratory: true, monitorPerformance: false, takeScreenshots: false,
+      exerciseCrud: false, script: savedStabilityRule(input.packageName) || undefined });
+    const token = figmaConfiguration.token;
+    if (options.figmaLink && !token) throw new Error('请先在 Figma 连接配置中保存访问令牌。');
+    return stabilityLoops.start(input, device, 'WDA 定时探索', { mode: 'exploration', run: async (signal, phase) => {
+      signal.throwIfAborted();
+      const session = stabilityRunner.start(device, input.packageName, options, token, 'loop', phase);
+      const stop = () => { void stabilityRunner.stop(session.id).catch(() => undefined); };
+      signal.addEventListener('abort', stop, { once: true });
+      if (signal.aborted) stop();
+      try { await stabilityRunner.waitForCompletion(session.id); return stabilityRunner.read(session.id); }
+      finally { signal.removeEventListener('abort', stop); }
+    } }, secrets);
+  });
+  handle('stability-loop:stop', id => stabilityLoops.stop(id));
+  handle('stability-loop:performance', id => stabilityLoops.performance(id));
+  handle('stability-loop:evidence', (id, index) => stabilityLoops.evidence(id, index));
+  handle('stability-loop:report', async id => {
+    const record = stabilityLoops.get(id);
+    if (record.status === 'running') throw new Error('请先等待测试结束。');
+    const selected = await dialog.showSaveDialog(win, { title: '导出稳定性测试报告', defaultPath: `稳定性测试-${record.id.slice(0, 8)}.html`, filters: [{ name: 'HTML 报告', extensions: ['html'] }] });
+    if (!selected.canceled && selected.filePath) {
+      const html = renderStabilityLoopReport(record, stabilityLoops.performance(id), index => stabilityLoops.evidence(id, index));
+      atomicWrite(selected.filePath, html);
+    }
+  });
   handle('regression:state', () => regressions.state());
   handle('regression:record', async (id, packageName) => regressions.record(await recordingTarget(id, packageName), packageName));
   handle('regression:frame', id => regressions.frame(id));
@@ -499,14 +551,7 @@ function registerIpc() {
     return stabilityRunner.start(device, packageName, options, figmaConfiguration.token);
   });
   handle('stability:stop', id => stabilityRunner.stop(id));
-  handle('stability:saved-script', (packageName: string) => {
-    validatePackageName(packageName);
-    const saved = stabilityRules.read(packageName);
-    if (saved !== undefined) return saved;
-    const previous = stabilityRunner.state().sessions.find(item => item.packageName === packageName && item.options.script);
-    const script = previous && stabilityRunner.read(previous.id).options.script;
-    return script ? stabilityRules.save(packageName, script) : null;
-  });
+  handle('stability:saved-script', savedStabilityRule);
   handle('stability:remove-script', (packageName: string) => { stabilityRules.save(packageName, null); });
   handle('stability:scripts', () => stabilityRules.list());
   handle('stability:apply-script', (packageName: string, scriptId: string) => stabilityRules.apply(packageName, scriptId));
@@ -684,6 +729,7 @@ else {
     });
     wdaManager = new WdaManager(dataPath, path.join(resourceRoot, packaged ? 'webdriveragent' : 'node_modules/appium-webdriveragent', 'WebDriverAgent.xcodeproj'));
     stabilityRules = new StabilityRules(store.dataPath);
+    stabilityLoops = new StabilityLoops(store.dataPath, record => { if (!win.isDestroyed()) win.webContents.send('stability-loop:update', record); });
     runner = new Runner(store, deviceDataPath, path.join(__dirname, 'worker.cjs'), run => { if (!win.isDestroyed()) win.webContents.send('run:update', run); }, async run => {
       if (!database.config.enabled) return;
       store.pendingRunIds = Array.from(new Set([...store.pendingRunIds, run.id])); store.save();
@@ -696,13 +742,13 @@ else {
     win.webContents.on('will-navigate', event => event.preventDefault());
     win.on('close', async event => {
       if (closing) return;
-      if (runner.active || stabilityRunner.active || securityScanner.active || visualComparisons.activeId || regressions.busy) {
+      if (runner.active || stabilityRunner.active || stabilityLoops.busy || securityScanner.active || visualComparisons.activeId || regressions.busy) {
         event.preventDefault();
         const answer = await dialog.showMessageBox(win, { type: 'question', buttons: ['继续测试', '停止并退出'], defaultId: 0, cancelId: 0, message: '测试或安全扫描正在执行，退出将停止测试和本机扫描等待。' });
         if (answer.response === 1) {
           closing = true; performanceMonitor.stopActive(); generation?.abort();
           const comparison = visualComparisons.activeId && visualComparisons.stop(visualComparisons.activeId);
-          await Promise.allSettled([comparison, securityScanner.close(), runner.stop(), stabilityRunner.stopActive(), regressions.close()]);
+          await Promise.allSettled([comparison, securityScanner.close(), runner.stop(), stabilityRunner.stopActive(), stabilityLoops.stop(), regressions.close()]);
           app.quit();
         }
       } else { performanceMonitor.stopActive(); generation?.abort(); }
@@ -710,5 +756,5 @@ else {
     return win.loadFile(path.join(__dirname, 'index.html'));
   }).catch(error => { dialog.showErrorBox('Ioser 启动失败', error.message); app.quit(); });
   app.on('window-all-closed', () => app.quit());
-  app.on('before-quit', () => { if (!closing && (runner?.active || stabilityRunner?.active || securityScanner?.active || regressions?.busy)) return; appVersionDiff.cancel(); void regressions?.close(); performanceMonitor?.stopActive(); wdaManager?.stopAll(); });
+  app.on('before-quit', () => { if (!closing && (runner?.active || stabilityRunner?.active || stabilityLoops?.busy || securityScanner?.active || regressions?.busy)) return; appVersionDiff.cancel(); void regressions?.close(); performanceMonitor?.stopActive(); wdaManager?.stopAll(); });
 }

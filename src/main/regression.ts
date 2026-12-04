@@ -6,7 +6,8 @@ import { atomicWrite } from './atomic-write';
 import { redact } from './domain';
 import { maxRegressionYamlBytes, minioStorage } from './minio-config';
 import { validateRegressionYaml } from './regression-yaml';
-import { captureRegressionImage, playRegressionAction, regressionClient, RegressionRecorder } from './regression-recorder';
+import { captureRegressionImage, regressionClient, RegressionRecorder } from './regression-recorder';
+import { playRegressionScript } from './regression-execution';
 import type { WdaClient } from './wda';
 import type { Device, Settings } from '../shared/types';
 import type { MinioConfig, RegressionInput, RegressionRecording, RegressionRow, RegressionRun, RegressionState } from '../shared/regression';
@@ -320,22 +321,12 @@ export class Regressions {
       this.publish();
       client = await regressionClient(active.baseUrl, run.deviceId, signal);
       await client.connect(run.packageName);
-      for (const task of script.tasks) {
-        for (const [index, action] of task.flow.entries()) {
-          signal.throwIfAborted();
-          const name = { gesture: '手势', key: '按键', text: '输入文字', wait: '等待' }[action.type];
-          run.message = task.name + ' · ' + (index + 1) + '/' + task.flow.length;
-          this.publish();
-          const started = Date.now();
-          try {
-            await playRegressionAction(client, action, script.landscape, signal);
-            run.steps.push({ task: task.name, name, index, status: 'passed', durationMs: Date.now() - started });
-          } catch (error) {
-            run.steps.push({ task: task.name, name, index, status: signal.aborted ? 'skipped' : 'failed', durationMs: Date.now() - started });
-            throw error;
-          }
-        }
-      }
+      await playRegressionScript(client, script, signal, ({ startedAt, endedAt, ...step }) => {
+        run.steps.push({ ...step, startedAt: new Date(startedAt).toISOString(), endedAt: new Date(endedAt).toISOString() });
+      }, message => {
+        run.message = message;
+        this.publish();
+      });
       Object.assign(run, { status: 'passed', message: '回放通过。' });
     } catch (error) {
       if (controller.signal.aborted) Object.assign(run, { status: 'cancelled', message: '已停止回放。' });

@@ -6,6 +6,8 @@ import type { StabilitySummary } from '../shared/types';
 import type { GraphData, RuleStatistics, TraceEvent } from './stability-report';
 import { exploredControlKey, type ExploreAction } from './exploration';
 import { DEFAULT_SWIPE_AREA } from './stability-engine';
+import { hasResponsivenessFindings } from '../shared/responsiveness';
+import { renderResponsivenessReport } from './responsiveness-report';
 
 let resources = path.resolve('assets', 'reports');
 export function configureReportResources(root: string) { resources = root; }
@@ -55,7 +57,8 @@ export function renderKeaReport(directory: string, summary: StabilitySummary, gr
     executedProperties.add(ruleName(event));
     return { stepsCount: event.step, executedPropertiesCount: executedProperties.size };
   });
-  const status = summary.status === 'completed' ? summary.ruleFailures + summary.ruleErrors + summary.crashCount + summary.anrCount ? '发现异常' : '本次未发现异常' : summary.status;
+  const issues = summary.ruleFailures + summary.ruleErrors + summary.crashCount + summary.anrCount || hasResponsivenessFindings(summary.responsiveness);
+  const status = summary.status === 'completed' ? issues ? '发现异常' : '本次未发现异常' : summary.status;
   const note = `<div class="alert alert-${summary.status === 'failed' ? 'danger' : 'info'}"><strong>${escape(summary.packageName)} · ${escape(status)}</strong><br>${escape(summary.deviceLabel)} · ${escape(summary.engineVersion)}<br>iOS 页面总数未知，显示已发现状态数量而非百分比；Unexpected App Exits 是意外退出，WDA Timeouts 是通信超时，不能直接判定为崩溃或 ANR。${summary.error ? `<pre class="mt-2 mb-0">${escape(summary.error)}</pre>` : ''}</div>`;
   const extra = `<div class="container mb-5"><div class="section-block"><h2 class="section-title">运行配置与原始证据</h2><div class="table-responsive"><table class="table table-custom"><tbody>${Object.entries({ 应用: summary.packageName, 设备: `${summary.deviceLabel} · ${summary.deviceId}`, 引擎: summary.engineVersion, Figma: summary.figmaCoverage ? `已覆盖 ${summary.figmaCoverage.covered}/${summary.figmaCoverage.total} · 待确认 ${summary.figmaCoverage.review}` : "未启用", ...(summary.options.exerciseCrud ? { 业务操作验证: formatExplorationCrud(summary.crudSteps) } : {}), 逐步截图: summary.options.takeScreenshots ? '开启' : '关闭', 截图失败次数: summary.screenshotErrors || 0, 随机种子: summary.options.seed ?? graph.seed, 状态转移: summary.transitionCount || 0, 自动恢复: summary.recoveryCount || 0, 规则中断: rules.reduce((sum, rule) => sum + (rule.interrupted || 0), 0), 结束原因: summary.finishReason || summary.error || summary.status }).map(([key, value]) => `<tr><th>${escape(key)}</th><td>${escape(value)}</td></tr>`).join('')}</tbody></table></div><p><a href="details.html">查看完整操作轨迹、截图与性能曲线</a>${summary.figmaCoverage ? ' · <a href="details.html#figma-coverage">Figma 覆盖清单</a>' : ''} · <a href="steps.jsonl">原始轨迹</a> · <a href="graph.json">状态图 JSON</a> · <a href="events.log">日志</a></p><p class="text-muted">未触发或中断的规则不计为通过。状态图达到数量上限时会在结束原因中注明。固定种子不能消除网络和业务数据变化。报告模板沿用 Kea2，执行引擎为 Ioser WDA Explorer。</p></div></div>`;
   const context = {
@@ -77,7 +80,8 @@ export function renderKeaReport(directory: string, summary: StabilitySummary, gr
     property_execution_data: json(executionTrend.filter((_, index, array) => index % Math.max(1, Math.ceil(array.length / 1000)) === 0 || index === array.length - 1)),
     crash_events: exits.map(event => ({ time: stamp(event.at), exception_type: 'Unexpected App Exit', process: summary.packageName, screenshot_id: `step-${event.sequence}`, stack_trace: event.detail || 'WDA 报告目标应用不在运行状态。未采集到可确认崩溃的系统调用栈。' })),
     anr_events: timeouts.map(event => ({ time: stamp(event.at), reason: 'WDA Timeout', process: summary.packageName, screenshot_id: `step-${event.sequence}`, trace: event.detail })),
-    crash_timeline_data: '{}', ioser_status: note, ioser_extra: extra,
+    crash_timeline_data: '{}', ioser_status: note,
+    ioser_extra: summary.purpose === 'security' ? extra : `<div class="container">${renderResponsivenessReport(summary.responsiveness, escape)}</div>${extra}`,
   };
   const html = environment.render('kea2-report.njk', context);
   fs.cpSync(path.join(resources, 'vendor'), path.join(directory, 'assets'), { recursive: true });

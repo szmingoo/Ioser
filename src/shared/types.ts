@@ -1,5 +1,6 @@
 import type { RegressionApi } from './regression';
 import type { AppDiffApi } from './app-version-diff';
+import type { StabilityLoopEvidence, StabilityLoopInput, StabilityLoopRecord } from './stability-loop';
 export interface TestCase { id: number; name: string; steps: string; expected: string }
 import type { WorkspaceModel } from './model-config';
 
@@ -76,8 +77,8 @@ export interface SecurityScan {
 }
 export interface SecurityScanDetail extends SecurityScan { findings: SecurityFinding[]; logs: string[] }
 export interface SecurityState { config: SecurityConfig; credentialWarning?: string; selectedApp?: SecurityApp; activeId?: string; scans: SecurityScan[] }
-export interface PerformancePoint { at: number; elapsedMs: number; cpuPercent: number | null; memoryPercent: number; memoryPssMb: number; processCount: number }
-export interface PerformanceSummary { id: string; deviceId: string; deviceLabel: string; packageName: string; startedAt: string; stoppedAt?: string; status: 'running' | 'completed' | 'failed' | 'interrupted'; intervalMs: number; cpuMethod?: 'interval'; sampleCount: number; lastSample?: PerformancePoint; peakCpuPercent: number | null; peakMemoryPercent: number | null; peakMemoryPssMb: number | null; error?: string }
+export interface PerformancePoint { at: number; elapsedMs: number; cpuPercent: number | null; memoryPercent: number; memoryPssMb: number; processCount: number; processIdentities?: string[] }
+export interface PerformanceSummary { id: string; deviceId: string; deviceLabel: string; packageName: string; startedAt: string; stoppedAt?: string; status: 'running' | 'completed' | 'failed' | 'interrupted'; intervalMs: number; cpuMethod?: 'interval'; sampleCount: number; sampleFailures?: number; lastSample?: PerformancePoint; peakCpuPercent: number | null; peakMemoryPercent: number | null; peakMemoryPssMb: number | null; error?: string }
 export interface PerformanceSession extends PerformanceSummary { samples: PerformancePoint[] }
 export interface PerformanceState { activeId?: string; sessions: PerformanceSummary[] }
 export interface PerformanceUpdate { session: PerformanceSummary; sample?: PerformancePoint }
@@ -87,12 +88,13 @@ export interface StabilitySummary {
   id: string; deviceId: string; deviceLabel: string; packageName: string; options: StabilityOptions;
   status: 'starting' | 'running' | 'stopping' | 'completed' | 'stopped' | 'failed' | 'interrupted';
   startedAt: string; runningAt?: string; finishedAt?: string; engineVersion: string;
-  purpose?: 'security';
+  purpose?: 'security' | 'loop';
   steps: number; crashCount: number; anrCount: number; ruleExecutions: number; ruleFailures: number; ruleErrors: number;
   stateCount?: number; transitionCount?: number; recoveryCount?: number; screenshotErrors?: number; graphLimited?: boolean; finishReason?: string;
   figmaCoverage?: FigmaCoverageProgress; eventsWithoutNewScreen?: number;
   crudSteps?: import('./exploration').ExplorationCrudStep[];
   loginResult?: { status: string; reason?: string };
+  responsiveness?: import('./responsiveness').IosResponsiveness;
   exitCode?: number; error?: string; performanceId?: string; performanceError?: string; reportReady: boolean; nativeReportReady: boolean;
 }
 export interface StabilitySession extends StabilitySummary { logs: string[]; performance?: PerformanceSession }
@@ -174,6 +176,13 @@ export interface Api extends RegressionApi, AppDiffApi {
   stabilityReport(id: string, native?: boolean): Promise<void>;
   stabilityFolder(id: string): Promise<void>;
   onStability(callback: (update: StabilityUpdate) => void): () => void;
+  stabilityLoopList(): Promise<StabilityLoopRecord[]>;
+  stabilityLoopStart(input: StabilityLoopInput): Promise<StabilityLoopRecord>;
+  stabilityLoopStop(id: string): Promise<void>;
+  stabilityLoopPerformance(id: string): Promise<PerformanceSession | undefined>;
+  stabilityLoopEvidence(id: string, index: number): Promise<StabilityLoopEvidence>;
+  stabilityLoopReport(id: string): Promise<void>;
+  onStabilityLoop(callback: (record: StabilityLoopRecord) => void): () => void;
   startRun(ids: number[], deviceIds: string[], kind: 'single' | 'batch'): Promise<Run>;
   stopRun(): Promise<void>;
   openReport(runId: string, caseId?: number, deviceId?: string): Promise<void>;
