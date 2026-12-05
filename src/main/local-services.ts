@@ -10,11 +10,11 @@ import type { LocalService } from '../shared/types';
 
 const exec = promisify(execFile);
 const postgresImage = 'postgres:16-alpine';
-const postgresInitMount = '/docker-entrypoint-initdb.d/001-ioser.sql';
+const postgresInitMount = '/docker-entrypoint-initdb.d/001-appauto.sql';
 const services = {
-  postgres: { title: 'PostgreSQL', project: 'ioser', compose: 'docker-compose.yml', containerPort: 5432, port: 15432, volume: 'ioser-postgres16-data', destination: '/var/lib/postgresql/data', variable: 'IOSER_DB_PASSWORD' },
-  mobsf: { title: 'MobSF', project: 'ioser-security', compose: 'docker-compose.mobsf.yml', containerPort: 8000, port: 18001, volume: 'ioser-security_ioser-mobsf-data', destination: '/home/mobsf/.MobSF', variable: 'IOSER_MOBSF_API_KEY' },
-  minio: { title: 'MinIO', project: 'ioser-storage', compose: 'docker-compose.minio.yml', containerPort: 9000, port: 19093, volume: 'ioser-minio-data', destination: '/data', variable: 'IOSER_MINIO_SECRET' }
+  postgres: { title: 'PostgreSQL', project: 'appauto', compose: 'docker-compose.yml', containerPort: 5432, port: 15432, volume: 'appauto-postgres16-data', destination: '/var/lib/postgresql/data', variable: 'APPAUTO_DB_PASSWORD' },
+  mobsf: { title: 'MobSF', project: 'appauto-security', compose: 'docker-compose.mobsf.yml', containerPort: 8000, port: 18001, volume: 'appauto-security_appauto-mobsf-data', destination: '/home/mobsf/.MobSF', variable: 'APPAUTO_MOBSF_API_KEY' },
+  minio: { title: 'MinIO', project: 'appauto-storage', compose: 'docker-compose.minio.yml', containerPort: 9000, port: 19093, volume: 'appauto-minio-data', destination: '/data', variable: 'APPAUTO_MINIO_SECRET' }
 } as const;
 
 export const localServiceHost = '127.0.0.1';
@@ -119,7 +119,7 @@ export async function deployLocalService(service: LocalService, options: {
   const spec = services[service];
   const docker = await localDocker();
   if (!await safeStorage.isAsyncEncryptionAvailable()) throw new Error('系统凭据加密不可用，无法保存本机服务连接信息。');
-  const dockerName = `ioser-${service}`;
+  const dockerName = `appauto-${service}`;
   const inspect = async (): Promise<Container | undefined> => {
     try { return JSON.parse(await docker(['inspect', '--type', 'container', '--format', '{{json .}}', dockerName])); }
     catch (error) {
@@ -161,8 +161,8 @@ export async function deployLocalService(service: LocalService, options: {
   const composeUp = async (compose: string, provision: Provision, recreate = false) => {
     const variables: Record<string, string> = { [spec.variable]: provision.secret };
     if (service === 'postgres') {
-      variables.IOSER_DB_PORT = String(spec.port);
-      variables.IOSER_DB_VOLUME_EXTERNAL = String(provision.requiresVolume === true);
+      variables.APPAUTO_DB_PORT = String(spec.port);
+      variables.APPAUTO_DB_VOLUME_EXTERNAL = String(provision.requiresVolume === true);
     }
     const mode = recreate ? '--force-recreate' : '--no-recreate';
     try {
@@ -190,7 +190,7 @@ export async function deployLocalService(service: LocalService, options: {
 
   const labels = container.Config.Labels;
   if (service === 'postgres' && labels?.['com.docker.compose.project'] === spec.project && labels?.['com.docker.compose.service'] === 'postgres' && container.Config.Image !== postgresImage) {
-    throw new Error('现有 Ioser PostgreSQL 容器使用旧镜像。请先迁移数据库到 PostgreSQL 16，再部署环境。');
+    throw new Error('现有 Code-scan PostgreSQL 容器使用旧镜像。请先迁移数据库到 PostgreSQL 16，再部署环境。');
   }
   const volume = container.Mounts.find(mount => mount.Type === 'volume' && mount.Destination === spec.destination)?.Name;
   const bindings = Object.values(container.HostConfig.PortBindings || {}).flat();
@@ -199,10 +199,10 @@ export async function deployLocalService(service: LocalService, options: {
     bindings.length !== 1 || binding?.HostIp !== localServiceHost || binding.HostPort !== String(spec.port)) {
     throw new Error(`Docker 已有同名容器 ${dockerName}，但它的项目、端口或数据卷与 Ioser 配置不同。请手动配置连接。`);
   }
-  if (service === 'postgres' && (varValue(container.Config.Env, 'POSTGRES_DB') !== 'ioser' || varValue(container.Config.Env, 'POSTGRES_USER') !== 'ioser')) {
+  if (service === 'postgres' && (varValue(container.Config.Env, 'POSTGRES_DB') !== 'appauto' || varValue(container.Config.Env, 'POSTGRES_USER') !== 'appauto')) {
     throw new Error('已有 PostgreSQL 容器使用其他数据库名称或用户名，请手动配置连接。');
   }
-  if (service === 'minio' && varValue(container.Config.Env, 'MINIO_ROOT_USER') !== 'ioser') throw new Error('现有 MinIO 容器使用其他用户名，请手动配置连接。');
+  if (service === 'minio' && varValue(container.Config.Env, 'MINIO_ROOT_USER') !== 'appauto') throw new Error('现有 MinIO 容器使用其他用户名，请手动配置连接。');
   const containerSecret = varValue(container.Config.Env, service === 'postgres' ? 'POSTGRES_PASSWORD' : service === 'minio' ? 'MINIO_ROOT_PASSWORD' : 'MOBSF_API_KEY');
   const secrets = [...new Set([containerSecret, expected?.secret, previous?.volume === volume ? previous.secret : undefined, options.savedSecret].filter((value): value is string => Boolean(value)))];
   if (!secrets.length) throw new Error(`无法从 ${dockerName} 读取连接凭据，请手动配置连接。`);
