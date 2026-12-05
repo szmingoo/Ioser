@@ -59,10 +59,10 @@ export function GitLabSettingsPage() {
               else if (token) setShow(true);
               else void attempt('reveal', async () => { setRevealedToken(await api.gitlabToken()); setShow(true); });
             }}>{show ? <EyeOff size={16}/> : <Eye size={16}/>}</button>
-        </div><small>已保存令牌留空沿用，默认暗文显示，点击右侧眼睛可明文查看。令牌需要读取 GitLab API 和仓库的权限，由 macOS 钥匙串加密保存。</small></label>
+        </div><small>令牌需要读取 GitLab API 和仓库的权限。</small></label>
         <label className="field code-settings-wide">项目范围<textarea rows={4} placeholder={'group/project\ngroup/subgroup/*'} value={projects}
           onChange={event => setProjects(event.target.value)}/><small>每行填写一个项目路径或群组范围。</small></label>
-        <label className="code-settings-check code-settings-wide"><input type="checkbox" checked={allowTokenProjects}
+        <label className="code-settings-check checkbox-label code-settings-wide"><input type="checkbox" checked={allowTokenProjects}
           onChange={event => setAllowTokenProjects(event.target.checked)}/>允许令牌可访问的项目</label>
       </fieldset>
       {(error || saved?.warning) && <div className="error-banner" role="alert">{error || saved?.warning}</div>}
@@ -84,10 +84,11 @@ export function GitLabSettingsPage() {
   </>;
 }
 
-export function OcrSettingsPage({ configureModel }: { configureModel: () => void }) {
+export function OcrSettingsPage() {
   const [config, setConfig] = useState<OcrSettings>();
   const [status, setStatus] = useState<CodeScanEnvironment>();
   const [contexts, setContexts] = useState<string[]>([]);
+  const [revealed, setRevealed] = useState(false);
   const { busy, error, result, setError, attempt } = useAction();
 
   useEffect(() => {
@@ -134,7 +135,7 @@ export function OcrSettingsPage({ configureModel }: { configureModel: () => void
     <section className="config-card security-settings-card">
       <header><Container size={21}/><div><h2>运行环境</h2></div></header>
       {config && <fieldset disabled={disabled} className="performance-fields code-settings-fields">
-        <label className="field">部署位置<select value={config.location} onChange={event => update({ location: event.target.value === 'remote' ? 'remote' : 'local', image: '', modelBaseUrl: '' })}>
+        <label className="field">部署位置<select value={config.location} onChange={event => update({ location: event.target.value === 'remote' ? 'remote' : 'local', image: '' })}>
           <option value="local">本机 Docker</option><option value="remote">公司 Docker</option>
         </select></label>
         <label className="field">OCR 镜像<input value={config.image} placeholder="留空时自动识别兼容镜像" onChange={event => update({ image: event.target.value })}/></label>
@@ -143,14 +144,7 @@ export function OcrSettingsPage({ configureModel }: { configureModel: () => void
             <datalist id="ocr-docker-contexts">{contexts.map(name => <option key={name} value={name}/>)}</datalist></label>
           <label className="field">SSH 地址<input value={config.sshHost} placeholder="ssh://user@docker.example.com" onChange={event => update({ sshHost: event.target.value, context: '' })}/><small>Docker Context 和 SSH 地址任选一项。</small></label>
         </>}
-        <label className="field code-settings-wide">容器访问模型的地址（选填）<input type="url" value={config.modelBaseUrl} placeholder="默认使用已配置的文本模型地址"
-          onChange={event => update({ modelBaseUrl: event.target.value })}/><small>填写同一个文本模型在 Docker 容器中可访问的地址。</small></label>
       </fieldset>}
-      <div className="code-settings-details">
-        <div><span>文本模型</span><strong>{status?.model || '待配置'}</strong><button className="text-link" onClick={configureModel}>模型配置</button></div>
-        {status?.ocrModelUrl && <div><span>容器使用的模型地址</span><code>{status.ocrModelUrl}</code></div>}
-        {status?.ocrImage && <div><span>已识别的 OCR 镜像</span><code>{status.ocrImage}</code></div>}
-      </div>
       {(busy === 'deploy' || status?.deploying) && <p className="security-hint" role="status">正在准备本机 OCR 镜像。首次部署可能需要下载镜像。</p>}
       {(error || status?.ocrError) && <div className="error-banner" role="alert">{error || status?.ocrError}</div>}
       {result && <div className="connection-reply" role="status">{result}</div>}
@@ -163,6 +157,23 @@ export function OcrSettingsPage({ configureModel }: { configureModel: () => void
           })}><Save size={15}/>保存配置</button>
         </div>
       </footer>
+    </section>
+    <section className="config-card security-settings-card">
+      <header><Container size={21}/><div><h2>模型信息</h2><p>代码审查容器调用的模型，留空时沿用模型配置中的文本模型。</p></div></header>
+      {config && <fieldset disabled={disabled} className="performance-fields code-settings-fields">
+        <label className="field code-settings-wide">服务地址 <span className="field-helper">Base URL</span>
+          <input value={config.modelBaseUrl} placeholder="https://api.example.com/v1 或 http://host.docker.internal:1234/v1"
+            onChange={event => update({ modelBaseUrl: event.target.value })}/>
+          <small>公司 Docker 请填容器可访问的公网或内网地址；本机 Docker 可留空沿用文本模型。</small></label>
+        <label className="field">API Key <span className="field-helper">本地免鉴权可留空</span>
+          <div className="input-with-button"><input aria-label="OCR 模型 API Key" type={revealed ? 'text' : 'password'} autoComplete="off"
+            value={config.modelKey} placeholder="输入模型服务的 API Key" onChange={event => update({ modelKey: event.target.value })}/>
+            <button type="button" className="button" aria-label={revealed ? '隐藏 OCR 模型 API Key' : '显示 OCR 模型 API Key'} aria-pressed={revealed}
+              onClick={() => setRevealed(!revealed)}>{revealed ? <EyeOff size={16}/> : <Eye size={16}/>}</button></div></label>
+        <label className="field">模型名称
+          <input value={config.modelName} placeholder="输入服务返回的模型 ID" onChange={event => update({ modelName: event.target.value })}/></label>
+      </fieldset>}
+      <footer className="security-connect-footer"><p>API Key 使用 macOS 钥匙串加密保存。</p></footer>
     </section>
   </>;
 }

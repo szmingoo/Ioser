@@ -15,6 +15,8 @@ export interface OcrSettings {
   sshHost: string;
   image: string;
   modelBaseUrl: string;
+  modelName: string;
+  modelKey: string;
 }
 export type CodeScanInput =
   | { kind: 'review'; mode: 'mr'; url: string }

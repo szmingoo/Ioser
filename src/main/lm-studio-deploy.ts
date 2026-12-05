@@ -164,7 +164,7 @@ export async function deployLmStudioModel(kind: ModelKind, onProgress: (message:
       onProgress('正在确认模型已加载…');
       if (!await verify(modelKey)) throw new Error(`${spec.label} 已执行启动脚本，但 LM Studio 尚未报告模型加载完成，请查看 LM Studio 窗口。`);
     }
-    return { provider: 'local', baseUrl: BASE_URL, model: modelKey, apiKey: '', port: PORT };
+    return { baseUrl: BASE_URL, model: modelKey, apiKey: '', port: PORT };
   } finally { active.delete(kind); }
 }
 

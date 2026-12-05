@@ -6,7 +6,7 @@ import { writeReports, cleanOrphanReports } from './reports';
 import { createHash } from 'node:crypto';
 import { decryptCredential } from './credentials';
 import { atomicWrite } from './atomic-write';
-import { inferModelProvider, type WorkspaceModel } from '../shared/model-config';
+import type { WorkspaceModel } from '../shared/model-config';
 import type { Project, Settings, Run } from '../shared/types';
 type StoredModel = Partial<WorkspaceModel> & { baseUrl: string; encryptedKey?: string; family?: string };
 
@@ -71,8 +71,10 @@ export class Store {
       const loadModel = (source: StoredModel, label: string) => {
         const credential = decryptCredential(source.encryptedKey, settingsFile, label);
         if (credential.warning) this.credentialWarnings.push(credential.warning);
-        return { ...source, legacyFamily: source.legacyFamily || source.family,
-          provider: source.provider || inferModelProvider(source.baseUrl), apiKey: source.encryptedKey ? credential.value : source.apiKey || '' };
+        // 忽略旧配置里残留的 provider 字段；厂商按地址 / 模型名在读取时自动推断。
+        const { provider: _ignored, ...rest } = source as StoredModel & { provider?: unknown };
+        return { ...rest, legacyFamily: source.legacyFamily || source.family,
+          apiKey: source.encryptedKey ? credential.value : source.apiKey || '' };
       };
       this.settings = validateSettings({ ...settings, model: loadModel(configured, '多模态模型 API Key'),
         textModel: text?.baseUrl && text.model?.trim() ? loadModel(text, '文本模型 API Key') : undefined });

@@ -46,7 +46,7 @@ test('已下载但未加载的模型直接运行启动脚本，不再触发下�
   const result = await deployLmStudioModel('vision', message => progress.push(message), {
     run: h.run, cli: 'lms', script: 'Qwen3VL-8B.ps1', powershell: 'powershell.exe', verify: async () => true
   });
-  assert.deepEqual(result, { provider: 'local', baseUrl: 'http://127.0.0.1:1234/v1', model: 'qwen3-vl-8b-instruct', apiKey: '', port: 1234 });
+  assert.deepEqual(result, { baseUrl: 'http://127.0.0.1:1234/v1', model: 'qwen3-vl-8b-instruct', apiKey: '', port: 1234 });
   assert.equal(h.calls.some(call => call[1] === 'get'), false);
   assert.ok(h.calls.some(call => call.includes('-File') && call.includes('Qwen3VL-8B.ps1') && call.includes('1234')));
   assert.ok(progress.some(message => message.includes('运行') && message.includes('Qwen3VL-8B.ps1')));
@@ -74,7 +74,7 @@ test('已加载的模型跳过启动脚本，直接返回可填写的配置', as
     run: h.run, cli: 'lms', script: 'Qwen3VL-8B.ps1', powershell: 'powershell.exe',
     verify: async () => { throw new Error('已加载时不应再验证脚本启动结果'); }
   });
-  assert.deepEqual(result, { provider: 'local', baseUrl: 'http://127.0.0.1:1234/v1', model: 'qwen3-vl-8b-instruct', apiKey: '', port: 1234 });
+  assert.deepEqual(result, { baseUrl: 'http://127.0.0.1:1234/v1', model: 'qwen3-vl-8b-instruct', apiKey: '', port: 1234 });
   assert.equal(h.calls.some(call => call[1] === 'get'), false);
   assert.equal(h.calls.some(call => call[0] === 'powershell.exe'), false);
   assert.ok(h.calls.some(call => call[1] === 'server' && call[2] === 'status'));

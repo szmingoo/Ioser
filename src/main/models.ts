@@ -1,7 +1,7 @@
 import { randomInt } from 'node:crypto';
 import sharp from 'sharp';
 import { endpoint, parseGeneratedCases, redact } from './domain';
-import type { ModelKind, WorkspaceModel } from '../shared/model-config';
+import { isLocalModelUrl, type ModelKind, type WorkspaceModel } from '../shared/model-config';
 import type { ModelConfig, ModelList } from '../shared/types';
 export class ModelHttpError extends Error { constructor(public status: number, public detail: string) { super(`模型服务返回 HTTP ${status}：${detail}`); } }
 
@@ -62,7 +62,9 @@ async function lmStudioCatalog(config: WorkspaceModel, timeout = 2500) {
 }
 
 export async function listModels(config: WorkspaceModel, kind?: ModelKind): Promise<ModelList> {
-  if (config.provider === 'local') {
+  // 本地/内网部署（LM Studio、Ollama、vLLM 等）先尝试 LM Studio 专用列表接口以读取已加载模型；
+  // 该接口不适用时静默回退到通用的 OpenAI 兼容 /models，保证任何兼容服务都能读取模型列表。
+  if (isLocalModelUrl(config.baseUrl)) {
     const models = await lmStudioCatalog(config).catch(() => undefined);
     if (models) {
       const ids = models.filter(model => matchesModelKind(model, kind))

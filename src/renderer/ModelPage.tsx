@@ -1,10 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Check, CheckCircle2, CircleHelp, Download, Eye, EyeOff, FileText, Loader2, PlugZap, Power, RefreshCw, Sparkles } from 'lucide-react';
-import { emptyTextModel, usesMiniCpmAdapter, midsceneModelFamily, modelKindLabels, modelProviders, type LmStudioDeployProgress, type ModelKind, type ModelProvider, type WorkspaceModel } from '../shared/model-config';
+import { emptyTextModel, usesMiniCpmAdapter, midsceneModelFamily, modelKindLabels, type LmStudioDeployProgress, type ModelKind, type WorkspaceModel } from '../shared/model-config';
 import type { Settings } from '../shared/types';
 
 const api = window.api;
-const providerIds = Object.keys(modelProviders) as ModelProvider[];
 type ModelAction = 'list' | 'test' | 'deploy' | 'stop';
 const errorText = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause)).replace(/^Error invoking remote method '[^']+': Error: /, '');
 
@@ -57,7 +56,6 @@ function ModelConnection({ kind, model, setModel, pending, setPending, deployPro
   const [reply, setReply] = useState('');
   const [error, setError] = useState('');
   const busy = typeof pending === 'object' && pending.kind === kind ? pending.action : undefined;
-  const provider = modelProviders[model.provider];
   const vision = kind === 'vision';
   const title = modelKindLabels[kind];
   const family = midsceneModelFamily(model);
@@ -68,15 +66,10 @@ function ModelConnection({ kind, model, setModel, pending, setPending, deployPro
   function update(changes: Partial<WorkspaceModel>) {
     setModel(current => {
       const next = { ...current, ...changes };
-      if (next.provider !== current.provider || next.model !== current.model || next.baseUrl !== current.baseUrl) delete next.legacyFamily;
+      if (next.model !== current.model || next.baseUrl !== current.baseUrl) delete next.legacyFamily;
       return next;
     });
     setReply(''); setError('');
-  }
-  function pickProvider(id: ModelProvider) {
-    const preset = modelProviders[id];
-    update({ provider: id, baseUrl: preset.baseUrl, model: vision ? preset.model : '', apiKey: '' });
-    clearLists(); setRevealed(false);
   }
   function clearLists() { setModels([]); }
   async function task(actionName: ModelAction, action: () => Promise<void>) {
@@ -90,7 +83,7 @@ function ModelConnection({ kind, model, setModel, pending, setPending, deployPro
         <div className="lm-model-actions">
           <button className="button" disabled={!!pending} onClick={() => void task('deploy', async () => {
             const deployed = await api.deployLmStudioModel(kind);
-            update({ provider: 'local', baseUrl: deployed.baseUrl, model: deployed.model, apiKey: deployed.apiKey });
+            update({ baseUrl: deployed.baseUrl, model: deployed.model, apiKey: deployed.apiKey });
             clearLists();
             setReply(`${deployed.model} 已部署并加载，模型信息已自动填写。点击“保存配置”后生效。`);
           })}>{busy === 'deploy' ? <Loader2 size={15} className="spin"/> : <Download size={15}/>}部署 LM Studio 模型</button>
@@ -104,16 +97,11 @@ function ModelConnection({ kind, model, setModel, pending, setPending, deployPro
         {deployProgress.state === 'done' ? <CheckCircle2 size={15}/> : <CircleHelp size={15}/>}{deployProgress.message}
       </p>}
       <fieldset disabled={!!pending}>
-        <label className="field">模型厂商
-          <select aria-label="模型厂商" value={model.provider} onChange={event => pickProvider(event.target.value as ModelProvider)}>
-            {providerIds.map(id => <option key={id} value={id}>{modelProviders[id].name}</option>)}
-          </select>
-        </label>
         <label className="field">服务地址 <span className="field-helper">Base URL</span>
-          <input aria-label="服务地址" value={model.baseUrl} placeholder={provider.baseUrl || 'https://example.com/v1'} onChange={event => {
+          <input aria-label="服务地址" value={model.baseUrl} placeholder="https://example.com/v1" onChange={event => {
             update({ baseUrl: event.target.value }); clearLists();
           }}/>
-          {model.provider === 'local' && <small>填写本地服务的兼容地址，例如 LM Studio 的 http://localhost:1234/v1 或 Ollama 的 http://localhost:11434/v1。</small>}
+          <small>填写任意 OpenAI 兼容服务的地址（本地部署工具或云端服务均可），例如 http://localhost:1234/v1、http://localhost:11434/v1 或 HTTPS 云端地址。模型类型会自动识别。</small>
         </label>
         <label className="field">API Key <span className="field-helper">本地免鉴权可留空</span>
           <div className="input-with-button"><input aria-label="API Key" type={revealed ? 'text' : 'password'} autoComplete="off" value={model.apiKey}
@@ -123,7 +111,7 @@ function ModelConnection({ kind, model, setModel, pending, setPending, deployPro
         </label>
         <label className="field">模型名称
           <div className="input-with-button"><input aria-label="模型名称" list={`available-models-${kind}`} value={model.model}
-            placeholder={model.provider === 'doubao' ? '输入模型 ID 或推理接入点 ID' : '输入服务返回的模型 ID'}
+            placeholder={/^(ep-|doubao)/i.test(model.model) ? '输入模型 ID 或推理接入点 ID' : '输入服务返回的模型 ID'}
             onChange={event => update({ model: event.target.value })}/>
             <datalist id={`available-models-${kind}`}>{models.map(id => <option value={id} key={id}/>)}</datalist>
             <button className="button" disabled={!model.baseUrl.trim()} onClick={() => void task('list', async () => {

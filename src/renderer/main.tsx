@@ -263,7 +263,7 @@ function App() {
       {state.database.config.enabled && !state.database.connected && state.database.error && <div className="error-banner credential-warning" role="alert">{state.database.error}<button className="text-link" onClick={() => setPage('database')}>前往数据库配置</button></div>}
       {scanSection && <CodeScanPage key={scanSection.kind} kind={scanSection.kind} configureGitLab={() => setPage('gitlab-config')} configureOcr={() => setPage('ocr-config')} configureModel={() => setPage('models')}/>}
       {page === 'gitlab-config' && <GitLabSettingsPage/>}
-      {page === 'ocr-config' && <OcrSettingsPage configureModel={() => setPage('models')}/>}
+      {page === 'ocr-config' && <OcrSettingsPage/>}
       {page === 'cases' && <>
         {state.database.config.enabled && <div className="database-sync-strip"><span><Database size={14}/>{state.database.config.host} / {state.database.config.database}</span><button className="text-link" disabled={running} onClick={() => void attempt(async () => { const next = await api.databaseRefresh(); setState(next); setRequirement(next.project.requirement); setRequirementName(next.project.requirementName); setActiveRun(undefined); setSelectedCases([]); notice('已同步数据库中的最新用例和结果'); })}><RefreshCw size={13}/>同步数据</button></div>}
         <div className="page-heading"><div><div className="eyebrow">TEST CASES</div><h1>测试用例</h1><p>从需求到验证，让 AI 处理重复工作。</p></div><button className="button subtle" onClick={() => void openPrompt()}><FileCode2 size={17}/>生成提示词 <span className="tiny-badge">MD</span></button></div>

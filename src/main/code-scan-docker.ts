@@ -2,7 +2,9 @@ import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { safeStorage } from 'electron';
 import { atomicWrite } from './atomic-write';
+import { decryptCredential } from './credentials';
 import type { CodeScanKind, OcrSettings } from '../shared/code-scan';
 import type { WorkspaceModel } from '../shared/model-config';
 
@@ -10,7 +12,7 @@ const exec = promisify(execFile);
 const localEngine = process.platform === 'win32' ? 'npipe:////./pipe/docker_engine' : 'unix:///var/run/docker.sock';
 const ocrImage = 'ioser-ocr:1.14.6';
 const staticImage = 'ioser-code-scan:1';
-const blank: OcrSettings = { location: 'local', context: '', sshHost: '', image: '', modelBaseUrl: '' };
+const blank: OcrSettings = { location: 'local', context: '', sshHost: '', image: '', modelBaseUrl: '', modelName: '', modelKey: '' };
 export const codeScanTimeout = 600;
 export const localDocker = { ...blank };
 
@@ -24,14 +26,18 @@ function modelUrl(input: string) {
 
 export function normalizeOcrSettings(input: OcrSettings): OcrSettings {
   if (!input || !['local', 'remote'].includes(input.location)) throw new Error('请选择 OCR 的部署位置。');
-  for (const key of ['context', 'sshHost', 'image', 'modelBaseUrl'] as const) {
-    if (typeof input[key] !== 'string' || input[key].length > 500 || /[\r\n\0]/.test(input[key])) throw new Error('OCR 配置格式无效。');
+  for (const key of ['context', 'sshHost', 'image', 'modelBaseUrl', 'modelName', 'modelKey'] as const) {
+    if (typeof input[key] !== 'string' || input[key].length > 1024 || /[\r\n\0]/.test(input[key])) throw new Error('OCR 配置格式无效。');
   }
   const remote = input.location === 'remote';
   const context = remote ? input.context.trim() : '';
   const sshHost = remote ? input.sshHost.trim() : '';
   const image = input.image.trim();
   const modelBaseUrl = input.modelBaseUrl.trim();
+  const modelName = input.modelName.trim();
+  const modelKey = input.modelKey;
+  if (modelBaseUrl) modelUrl(modelBaseUrl);
+  if (modelName.length > 256 || modelKey.length > 1024) throw new Error('OCR 模型配置格式无效。');
   if (remote && Boolean(context) === Boolean(sshHost)) throw new Error('请填写一个 Docker Context 或 SSH 地址。');
   if (context && !/^[\w][\w.-]{0,127}$/.test(context)) throw new Error('Docker Context 名称无效。');
   if (sshHost && !/^ssh:\/\/[a-z\d_.-]+@(?:[a-z\d][a-z\d.-]*|\[[a-f\d:]+\])(?::[1-9]\d{0,4})?$/i.test(sshHost)) {
@@ -40,38 +46,54 @@ export function normalizeOcrSettings(input: OcrSettings): OcrSettings {
   const remoteSshPort = /:(\d+)$/.exec(sshHost)?.[1];
   if (remoteSshPort && Number(remoteSshPort) > 65535) throw new Error('SSH 端口无效。');
   if (image && !/^[a-z\d][a-z\d._/:@-]{0,254}$/i.test(image)) throw new Error('Docker 镜像名称无效。');
-  return { location: input.location, context, sshHost, image, modelBaseUrl: modelBaseUrl ? modelUrl(modelBaseUrl).href : '' };
+  return { location: input.location, context, sshHost, image, modelBaseUrl, modelName, modelKey };
 }
 
 export class OcrConfiguration {
   private file: string;
   private value = blank;
+  private key = '';
 
   constructor(directory: string) {
     this.file = path.join(directory, 'ocr.json');
-    try { this.value = normalizeOcrSettings(JSON.parse(fs.readFileSync(this.file, 'utf8'))); }
-    catch { /* The local engine is the default for a new workspace. */ }
+    try {
+      const data = JSON.parse(fs.readFileSync(this.file, 'utf8'));
+      this.value = normalizeOcrSettings({ ...data, modelKey: '' });
+      const secret = path.join(path.dirname(this.file), 'ocr-model-key.enc');
+      this.key = decryptCredential(fs.existsSync(secret) ? fs.readFileSync(secret, 'utf8') : '', secret, 'OCR 模型 API Key').value;
+    } catch { /* The local engine is the default for a new workspace. */ }
   }
 
-  state() { return { ...this.value }; }
-  save(input: OcrSettings) {
+  state(): OcrSettings { return { ...this.value, modelKey: this.key }; }
+  save(input: OcrSettings): OcrSettings {
     const normalized = normalizeOcrSettings(input);
-    atomicWrite(this.file, JSON.stringify(normalized, null, 2));
-    this.value = normalized;
+    const key = normalized.modelKey || (normalized.modelBaseUrl === this.value.modelBaseUrl && normalized.modelName === this.value.modelName ? this.key : '');
+    if (key && !safeStorage.isEncryptionAvailable()) throw new Error('macOS 钥匙串加密不可用，无法保存模型 API Key。');
+    const { modelKey, ...publicValue } = normalized;
+    atomicWrite(this.file, JSON.stringify(publicValue, null, 2));
+    const secret = path.join(path.dirname(this.file), 'ocr-model-key.enc');
+    if (key) atomicWrite(secret, safeStorage.encryptString(key).toString('base64'));
+    else if (fs.existsSync(secret)) fs.unlinkSync(secret);
+    this.value = { ...normalized, modelKey: '' };
+    this.key = key;
     return this.state();
   }
 }
 
 export function dockerModel(model: WorkspaceModel | undefined, config: OcrSettings) {
-  if (!model?.model) throw new Error('请先在模型配置中保存文本模型。');
-  const url = modelUrl(config.modelBaseUrl || model.baseUrl);
-  const implicitDockerAlias = url.hostname === 'host.docker.internal' && !config.modelBaseUrl;
-  if (['localhost', '[::1]', '0.0.0.0'].includes(url.hostname) || /^127\./.test(url.hostname) || implicitDockerAlias) {
-    if (config.location === 'remote') throw new Error('公司 Docker 无法通过本机地址访问文本模型。请在 OCR 配置中填写容器可访问的模型地址。');
+  // OCR 配置了独立模型信息时优先使用；留空则回退到模型配置里的文本模型。
+  const baseUrl = config.modelBaseUrl || model?.baseUrl;
+  const name = config.modelName || model?.model;
+  if (!baseUrl || !name) throw new Error('请先在 OCR 配置中填写模型地址和模型名称，或在模型配置中保存文本模型。');
+  const key = config.modelKey || model?.apiKey || 'no-auth';
+  const url = modelUrl(baseUrl);
+  // 本机地址统一映射为 host.docker.internal，让容器从 Docker 宿主机访问模型。
+  // 注意：若 Docker 在公司服务器，应改用容器可访问的公网/内网地址，不要留本机地址。
+  if (['localhost', '[::1]', '0.0.0.0', 'host.docker.internal'].includes(url.hostname) || /^127\./.test(url.hostname)) {
     url.hostname = 'host.docker.internal';
   }
   const value = url.href.replace(/\/+$/, '');
-  return { url: /\/chat\/completions$/i.test(value) ? value : `${value}/chat/completions`, name: model.model, key: model.apiKey || 'no-auth' };
+  return { url: /\/chat\/completions$/i.test(value) ? value : `${value}/chat/completions`, name, key };
 }
 
 function engineArgs(config: OcrSettings) {

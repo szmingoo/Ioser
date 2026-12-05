@@ -14,6 +14,8 @@
     "test:lm-studio": "node --test tests/lm-studio-deploy.test.mjs",
     "test:scan-report": "node --test tests/scan-report.test.mjs",
     "test:code-scan-export": "node --test tests/code-scan-export.test.mjs",
+    "test:model-provider": "node --test tests/model-provider-infer.test.mjs",
+    "test:ocr-model": "node --test tests/ocr-model.test.mjs",
     "doctor": "node scripts/doctor.mjs",
     "setup:db": "node scripts/setup-db.mjs",
     "pack": "node scripts/pack-mac.mjs",
