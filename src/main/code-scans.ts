@@ -77,13 +77,13 @@ export class CodeScans {
     const image = await findScannerImage('review', config);
     if (!image) throw new Error('找不到兼容的 OCR 镜像。');
     const textModel = this.textModel();
-    if (!textModel?.model) return `Docker 已连接，找到 OCR 镜像 ${image}。请保存文本模型后测试模型连通性。`;
+    if (!textModel?.baseUrl || !textModel.model) return `Docker 已连接，找到 OCR 镜像 ${image}。请先在模型配置中保存文本模型后测试连通性。`;
     await testScannerModel(config, image, dockerModel(textModel, config));
-    return `Docker、OCR 镜像 ${image} 和文本模型连接均通过。`;
+    return `Docker、OCR 镜像 ${image} 和模型连接均通过。`;
   }
 
   async deployOcr(config: OcrSettings) {
-    if (config.location !== 'local') throw new Error('部署 OCR 时请选择本机 Docker。');
+    if (config.location !== 'local') throw new Error('部署 OCR 时请选择本地。');
     const image = await this.images.deploy(config);
     return this.ocr.save({ ...config, image });
   }
