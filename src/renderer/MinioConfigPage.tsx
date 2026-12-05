@@ -4,13 +4,16 @@ import type { MinioConfig, MinioState } from '../shared/regression';
 
 const api = window.api;
 type MinioConnection = Omit<MinioConfig, 'secretKey'>;
-const empty: MinioConnection = { endpoint: '', bucket: 'ioser', prefix: 'regression', accessKey: '' };
+const empty: MinioConnection = { endpoint: '', bucket: 'appauto', prefix: 'regression', accessKey: '' };
+const MASK = '••••••••';
 const errorText = (error: unknown) => String((error as Error)?.message || error).replace(/^Error invoking remote method '[^']+': Error: /, '');
 
 export function MinioConfigPage() {
   const [config, setConfig] = useState(empty);
   const [saved, setSaved] = useState<MinioState>();
-  const [secretDraft, setSecretDraft] = useState<string>();
+  const [secretValue, setSecretValue] = useState('');
+  const [masked, setMasked] = useState(false);
+  const [revealedSaved, setRevealedSaved] = useState(false);
   const [showKey, setShowKey] = useState(false);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
@@ -28,27 +31,35 @@ export function MinioConfigPage() {
     try { await task(); } catch (error) { setError(errorText(error)); }
     finally { setBusy(''); }
   }
-  function apply(state: MinioState, status = '') {
+  function apply(state: MinioState, status = '', keep?: { value: string; masked: boolean }) {
     const { secretKey, ...connection } = state.config;
-    setConfig(connection); setSaved(state); setSecretDraft(undefined); setShowKey(false); setResult(status);
+    setConfig(connection); setSaved(state); setResult(status); setShowKey(false); setRevealedSaved(false);
+    if (keep) { setSecretValue(keep.value); setMasked(keep.masked); }
+    else if (state.hasSecret) { setSecretValue(MASK); setMasked(true); }
+    else { setSecretValue(''); setMasked(false); }
   }
   function field(key: keyof MinioConnection, value: string) {
-    if (key === 'endpoint' || key === 'accessKey') setShowKey(false);
+    if (key === 'endpoint' || key === 'accessKey') {
+      setShowKey(false);
+      if (masked || revealedSaved) { setSecretValue(''); setMasked(false); setRevealedSaved(false); }
+    }
     setResult(''); setConfig(previous => ({ ...previous, [key]: value }));
   }
+  function changeSecret(value: string) {
+    setResult(''); setSecretValue(value); setMasked(false); setRevealedSaved(false); setShowKey(false);
+  }
   const sameKey = saved?.config.endpoint === config.endpoint && saved.config.accessKey === config.accessKey;
-  const displayedSecret = secretDraft ?? (sameKey ? saved?.config.secretKey ?? '' : '');
-  const connection = { ...config, secretKey: secretDraft ?? '' };
+  const canReveal = Boolean(secretValue) && (!masked || sameKey);
+  const connection = { ...config, secretKey: masked ? '' : secretValue };
   const disabled = !saved || Boolean(busy);
-  const canReveal = Boolean(displayedSecret || (secretDraft === undefined && sameKey && saved?.hasSecret));
   async function revealSecret() {
     if (showKey) { setShowKey(false); return; }
-    if (!displayedSecret) {
+    if (masked) {
       const state = await api.minioState(true);
       if (state.config.endpoint !== config.endpoint || state.config.accessKey !== config.accessKey || !state.hasSecret) {
         throw new Error('MinIO 连接配置已变化，请重新打开后再试。');
       }
-      setSaved(state);
+      setSecretValue(state.config.secretKey); setMasked(false); setRevealedSaved(true);
     }
     setShowKey(true);
   }
@@ -67,8 +78,8 @@ export function MinioConfigPage() {
         <label className="field">对象前缀<input value={config.prefix} onChange={event => field('prefix', event.target.value)}/></label>
         <label className="field">Access Key<input autoComplete="off" value={config.accessKey} onChange={event => field('accessKey', event.target.value)}/></label>
         <label className="field">Secret Key<div className="security-key">
-          <input aria-label="Secret Key" type={showKey ? 'text' : 'password'} autoComplete="new-password" value={displayedSecret}
-            placeholder={sameKey && saved?.hasSecret ? '已保存，留空沿用' : '填写 Secret Key'} onChange={event => { setResult(''); setSecretDraft(event.target.value); }}/>
+          <input aria-label="Secret Key" type={showKey ? 'text' : 'password'} autoComplete="new-password" value={secretValue}
+            placeholder="填写 Secret Key" onChange={event => changeSecret(event.target.value)}/>
           <button type="button" className="icon-button" aria-label={showKey ? '隐藏 MinIO Secret Key' : '显示 MinIO Secret Key'} aria-pressed={showKey}
             disabled={!canReveal} onClick={() => void attempt('reveal', revealSecret)}>{showKey ? <EyeOff size={16}/> : <Eye size={16}/>}</button>
         </div></label>
@@ -82,7 +93,11 @@ export function MinioConfigPage() {
         <div className="button-group">
           <button className="button" disabled={disabled} onClick={() => void attempt('test', async () => { await api.minioTest(connection); setResult('MinIO 上传和读取已验证。'); })}>测试连接</button>
           <button className="button primary" disabled={disabled} onClick={() => void attempt('save', async () => {
-            await api.minioTest(connection); apply(await api.minioSave(connection), '连接配置已保存，读写验证通过。');
+            await api.minioTest(connection);
+            const next = await api.minioSave(connection);
+            apply(next, '连接配置已保存，读写验证通过。', {
+              value: connection.secretKey || MASK, masked: masked || !connection.secretKey
+            });
           })}><Plug size={15}/>保存并测试连接</button>
         </div>
       </footer>
