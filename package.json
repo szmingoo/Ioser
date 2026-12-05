@@ -12,6 +12,8 @@
     "typecheck": "tsc --noEmit",
     "test": "npm run typecheck",
     "test:lm-studio": "node --test tests/lm-studio-deploy.test.mjs",
+    "test:scan-report": "node --test tests/scan-report.test.mjs",
+    "test:code-scan-export": "node --test tests/code-scan-export.test.mjs",
     "doctor": "node scripts/doctor.mjs",
     "setup:db": "node scripts/setup-db.mjs",
     "pack": "node scripts/pack-mac.mjs",
@@ -27,6 +29,7 @@
     "bootstrap-icons": "^1.10.0",
     "chart.js": "^4.5.1",
     "diff": "9.0.0",
+    "docx": "9.16.2",
     "fast-xml-parser": "^5.5.0",
     "lucide-react": "1.80.0",
     "mammoth": "1.11.0",
@@ -120,6 +123,15 @@
         "to": "lm-studio-scripts",
         "filter": [
           "*.ps1"
+        ]
+      },
+      {
+        "from": "scripts/code-scan-runtime",
+        "to": "code-scan-runtime",
+        "filter": [
+          "Dockerfile*",
+          "*.py",
+          "*.yaml"
         ]
       },
       {

@@ -6,6 +6,11 @@ import { figmaFrame, figmaPng } from './figma';
 import { VisualComparisons } from './visual-comparison';
 import type { VisualSnapshot } from './visual-window';
 import { deployLocalService, localServiceUrl } from './local-services';
+import { CodeScans } from './code-scans';
+import { dockerContexts, normalizeOcrSettings } from './code-scan-docker';
+import { codeScanDocument } from './code-scan-export';
+import { gitLabUrl } from './gitlab';
+import { codeScanLabels, codeScanSourceUrl } from '../shared/code-scan';
 import path from 'node:path';
 import { Store } from './store';
 import { Runner } from './runner';
@@ -52,6 +57,7 @@ let figmaConfiguration: FigmaConfiguration;
 let visualComparisons: VisualComparisons;
 let minioConfiguration: MinioConfiguration;
 let regressions: Regressions;
+let codeScans: CodeScans;
 const appVersionDiff = new AppVersionDiff();
 let securityConfiguration: SecurityConfiguration;
 let serviceConnections: ServiceConnections;
@@ -85,7 +91,7 @@ function handle(name: string, fn: (...args: any[]) => any) {
   ipcMain.handle(name, async (event, ...args) => {
     if (event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) throw new Error('请求来源无效。');
     try { return await fn(...args); }
-    catch (error: any) { throw new Error(redact(error?.message || String(error), [store.settings.model.apiKey, store.settings.textModel?.apiKey || '', figmaConfiguration?.token, database.config.password, securityConfiguration?.value.apiKey, minioConfiguration?.current().secretKey])); }
+    catch (error: any) { throw new Error(redact(error?.message || String(error), [store.settings.model.apiKey, store.settings.textModel?.apiKey || '', figmaConfiguration?.token, database.config.password, securityConfiguration?.value.apiKey, minioConfiguration?.current().secretKey, codeScans?.gitlab.reveal()].filter((key): key is string => Boolean(key)))); }
   });
 }
 function assertDevice(id: string) {
@@ -223,6 +229,42 @@ async function deployMobSF() {
 }
 
 function registerIpc() {
+  handle('gitlab:state', () => codeScans.gitlab.state());
+  handle('gitlab:save', input => codeScans.gitlab.save(input));
+  handle('gitlab:test', input => codeScans.gitlab.test(input));
+  handle('gitlab:token', () => codeScans.gitlab.reveal());
+  handle('gitlab:clear', () => codeScans.gitlab.clearToken());
+  handle('ocr:state', () => codeScans.ocr.state());
+  handle('ocr:save', input => codeScans.ocr.save(input));
+  handle('ocr:test', input => codeScans.testOcr(normalizeOcrSettings(input)));
+  handle('ocr:contexts', dockerContexts);
+  handle('ocr:deploy', input => codeScans.deployOcr(normalizeOcrSettings(input)));
+  handle('code-scan:environment', () => codeScans.environment());
+  handle('code-scan:list', kind => codeScans.list(kind));
+  handle('code-scan:create', input => codeScans.create(input));
+  handle('code-scan:start', id => codeScans.start(id));
+  handle('code-scan:stop', id => codeScans.stop(id));
+  handle('code-scan:cleanup', id => codeScans.retryCleanup(id));
+  handle('code-scan:delete', id => codeScans.delete(id));
+  handle('code-scan:report', id => codeScans.report(id).report);
+  handle('code-scan:open-target', id => shell.openExternal(gitLabUrl(codeScans.target(id)).href));
+  handle('code-scan:open-finding', (id, index) => {
+    const { row, report } = codeScans.report(id);
+    const finding = Number.isSafeInteger(index) ? report.findings[index] : undefined;
+    const source = finding && codeScanSourceUrl(row, finding);
+    if (!source) throw new Error('这条发现没有可查看的源码位置。');
+    return shell.openExternal(gitLabUrl(source).href);
+  });
+  handle('code-scan:export', async id => {
+    const { row, report } = codeScans.report(id);
+    const selection = await dialog.showSaveDialog(win, {
+      title: '下载代码扫描报告', defaultPath: `${codeScanLabels[row.input.kind]}-${row.id.slice(0, 8)}.docx`,
+      filters: [{ name: 'Word 文档', extensions: ['docx'] }]
+    });
+    if (selection.canceled || !selection.filePath) return null;
+    await fs.promises.writeFile(selection.filePath, await codeScanDocument(row, report));
+    return selection.filePath;
+  });
   handle('app-diff:state', () => appVersionDiff.state());
   handle('app-diff:pick', async input => {
     validateAppDiffInput(input);
@@ -766,6 +808,8 @@ else {
     figmaConfiguration = new FigmaConfiguration(store.dataPath);
     visualComparisons = new VisualComparisons(store.dataPath, safeResultFile);
     minioConfiguration = new MinioConfiguration(store.dataPath);
+    const codeScanRuntime = packaged ? path.join(resourceRoot, 'code-scan-runtime') : path.join(appRoot, 'scripts', 'code-scan-runtime');
+    codeScans = new CodeScans(store.dataPath, codeScanRuntime, () => store.settings.textModel);
     regressions = new Regressions(store.dataPath, {
       deviceUrl: id => deviceWdaUrl(deviceDataPath, id),
       storage: () => minioConfiguration.current(),
@@ -788,6 +832,7 @@ else {
       store.pendingRunIds = store.pendingRunIds.filter(id => id !== run.id); store.save();
     });
     registerIpc();
+    void codeScans.reconcile();
     void serviceConnections.refreshQuietly();
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     win.webContents.on('will-navigate', event => event.preventDefault());
@@ -799,7 +844,7 @@ else {
         if (answer.response === 1) {
           closing = true; performanceMonitor.stopActive(); generation?.abort();
           const comparison = visualComparisons.activeId && visualComparisons.stop(visualComparisons.activeId);
-          await Promise.allSettled([comparison, securityScanner.close(), runner.stop(), stabilityRunner.stopActive(), stabilityLoops.stop(), regressions.close()]);
+          await Promise.allSettled([comparison, securityScanner.close(), runner.stop(), stabilityRunner.stopActive(), stabilityLoops.stop(), regressions.close(), codeScans?.close()]);
           app.quit();
         }
       } else { performanceMonitor.stopActive(); generation?.abort(); }
@@ -814,7 +859,7 @@ else {
     event.preventDefault();
     if (quitCleanup) return;
     closing = true;
-    appVersionDiff.cancel(); void regressions?.close(); performanceMonitor?.stopActive();
+    appVersionDiff.cancel(); void regressions?.close(); void codeScans?.close(); performanceMonitor?.stopActive();
     quitCleanup = wdaManager.close().finally(() => { wdaClosed = true; app.quit(); });
   });
 }

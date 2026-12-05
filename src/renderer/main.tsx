@@ -1,5 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Compass, Database, Download, GitCompareArrows, Image as ImageIcon, PenTool } from 'lucide-react';
+import { Modal } from './Modal';
+import { CodeScanPage } from './CodeScanPage';
+import { GitLabSettingsPage, OcrSettingsPage } from './CodeScanSettings';
+import { codeScanLabels } from '../shared/code-scan';
 import { DatabasePage } from './DatabasePages';
 import { InstallationPage } from './InstallationPage';
 import { RegressionPage } from './RegressionPage';
@@ -15,7 +19,7 @@ import { StabilityPage } from './StabilityPage';
 import { StabilityLoopPage } from './StabilityLoopPage';
 import type { StabilityLoopRecord } from '../shared/stability-loop';
 import { createRoot } from 'react-dom/client';
-import { Activity, ArrowRight, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Code2, FileCode2, FileText, FolderOpen, Layers3, Loader2, MonitorSmartphone, CircleDot, Pencil, Play, Plus, PlugZap, RefreshCw, Search, Settings2, ShieldAlert, ShieldCheck, Sparkles, Square, Trash2, Upload, WandSparkles, X, XCircle } from 'lucide-react';
+import { Activity, ArrowRight, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Code2, Container, FileCode2, FileText, FolderOpen, GitBranch, Layers3, Loader2, MonitorSmartphone, CircleDot, Pencil, Play, Plus, PlugZap, RefreshCw, Search, Settings2, ShieldAlert, ShieldCheck, Sparkles, Square, Trash2, Upload, WandSparkles, X, XCircle } from 'lucide-react';
 import type { LocalService, AppState, Project, Settings, Device, Run, TestCase, StabilitySummary, SecurityScan, SecurityScanInput } from '../shared/types';
 import { findDevice, selectedDeviceIds } from '../shared/devices';
 import { currentActivity, RunProgressBanner, RunProgressSummary } from './RunProgress';
@@ -27,20 +31,31 @@ const statusText: Record<string, string> = { pending: '等待中', running: '执
 const formatTime = (time: string) => new Date(time).toLocaleString('zh-CN', { hour12: false });
 const errorText = (error: any) => String(error?.message || error).replace(/^Error invoking remote method '[^']+': Error: /, '');
 
-function Modal({ title, subtitle, wide, onClose, children, footer }: { title: string; subtitle?: string; wide?: boolean; onClose: () => void; children: React.ReactNode; footer?: React.ReactNode }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  const onCloseRef = useRef(onClose); onCloseRef.current = onClose;
-  useEffect(() => { const dialog = ref.current!; dialog.showModal(); const cancel = (event: Event) => { event.preventDefault(); onCloseRef.current(); }; dialog.addEventListener('cancel', cancel); return () => { dialog.removeEventListener('cancel', cancel); dialog.close(); }; }, []);
-  return <dialog ref={ref} className={`modal ${wide ? 'wide' : ''}`}><header className="modal-head"><div><h2>{title}</h2>{subtitle && <p>{subtitle}</p>}</div><button className="icon-button" aria-label="关闭" onClick={onClose}><X size={20}/></button></header><div className="modal-body">{children}</div>{footer && <footer className="modal-footer">{footer}</footer>}</dialog>;
-}
-
 const localServiceNames = { postgres: 'PostgreSQL', mobsf: 'MobSF' } as const;
+const scanNavigation = [
+  { id: 'code-review', kind: 'review', icon: FileCode2 },
+  { id: 'code-security', kind: 'security', icon: ShieldCheck },
+  { id: 'code-performance', kind: 'performance', icon: Activity }
+] as const;
+const settingsNavigation = [
+  { id: 'models', label: '模型配置', icon: Sparkles }, { id: 'devices', label: '模拟器配置', icon: MonitorSmartphone },
+  { id: 'database', label: '数据库配置', icon: Database }, { id: 'minio-config', label: 'MinIO 连接配置', icon: Database },
+  { id: 'security-config', label: 'MobSF 连接配置', icon: PlugZap }, { id: 'figma', label: 'Figma 连接配置', icon: PenTool },
+  { id: 'gitlab-config', label: 'GitLab 配置', icon: GitBranch }, { id: 'ocr-config', label: 'OCR 配置', icon: Container }
+] as const;
+const workspaceLabels = { cases: '测试用例', regression: '录制回放', 'app-diff': '版本差异', visual: '页面对比', installation: '安装升级',
+  security: '安全扫描', exploration: '探索性测试', stability: '稳定性测试', performance: '性能监控' } as const;
+type Page = keyof typeof workspaceLabels | typeof scanNavigation[number]['id'] | typeof settingsNavigation[number]['id'];
 
 function App() {
   const [state, setState] = useState<AppState>();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => { try { return localStorage.getItem('ioser.sidebarCollapsed') === 'true'; } catch { return false; } });
   const [settingsExpanded, setSettingsExpanded] = useState(true);
-  const [page, setPage] = useState<'cases' | 'regression' | 'app-diff' | 'minio-config' | 'installation' | 'security' | 'stability' | 'exploration' | 'visual' | 'figma' | 'performance' | 'models' | 'devices' | 'database' | 'security-config'>('cases');
+  const [codeScanExpanded, setCodeScanExpanded] = useState(true);
+  const [page, setPage] = useState<Page>('cases');
+  const scanSection = scanNavigation.find(item => item.id === page);
+  const settingsSection = settingsNavigation.find(item => item.id === page);
+  const pageLabel = scanSection ? codeScanLabels[scanSection.kind] : settingsSection?.label || workspaceLabels[page as keyof typeof workspaceLabels];
   const [deploying, setDeploying] = useState<Partial<Record<LocalService, boolean>>>({});
   const [deploymentRevisions, setDeploymentRevisions] = useState<Partial<Record<LocalService, number>>>({});
   const [securityRun, setSecurityRun] = useState<SecurityScan>();
@@ -225,15 +240,20 @@ function App() {
         <button aria-label="稳定性测试" title={sidebarCollapsed ? `稳定性测试${stabilityLoop ? ' · 测试中' : ''}` : undefined} aria-current={page === 'stability' ? 'page' : undefined} className={`nav-item ${page === 'stability' ? 'active' : ''}`} onClick={() => setPage('stability')}><ShieldCheck size={19}/><span>稳定性测试</span>{stabilityLoop && <span className="status-dot pulse"/>}</button>
         <button aria-label="探索性测试" title={sidebarCollapsed ? '探索性测试' : undefined} aria-current={page === 'exploration' ? 'page' : undefined} className={'nav-item ' + (page === 'exploration' ? 'active' : '')} onClick={() => setPage('exploration')}><Compass size={19}/><span>探索性测试</span>{stabilityRun && <span className="status-dot pulse"/>}</button>
         <button aria-label="性能监控" title={sidebarCollapsed ? '性能监控' : undefined} aria-current={page === 'performance' ? 'page' : undefined} className={`nav-item ${page === 'performance' ? 'active' : ''}`} onClick={() => setPage('performance')}><Activity size={19}/><span>性能监控</span></button>
+        <button aria-label="代码扫描" title={sidebarCollapsed ? '代码扫描' : undefined} className="nav-item settings-parent" aria-expanded={codeScanExpanded} aria-controls="code-scan-navigation" onClick={() => setCodeScanExpanded(previous => !previous)}><Code2 size={19}/><span>代码扫描</span><ChevronDown size={15} className={codeScanExpanded ? 'settings-arrow' : 'settings-arrow collapsed'}/></button>
+        {codeScanExpanded && <div id="code-scan-navigation" className="settings-subnav">{scanNavigation.map(item => <button key={item.id}
+          aria-label={codeScanLabels[item.kind]} title={sidebarCollapsed ? codeScanLabels[item.kind] : undefined} aria-current={page === item.id ? 'page' : undefined}
+          className={`nav-item subnav-item ${page === item.id ? 'active' : ''}`} onClick={() => setPage(item.id)}><item.icon size={16}/><span>{codeScanLabels[item.kind]}</span></button>)}</div>}
         <button aria-label="项目设置" title={sidebarCollapsed ? `项目设置 · ${settingsExpanded ? '收起' : '展开'}` : undefined} className="nav-item settings-parent" aria-expanded={settingsExpanded} aria-controls="settings-navigation" onClick={() => setSettingsExpanded(previous => !previous)}><Settings2 size={19}/><span>项目设置</span><ChevronDown size={15} className={settingsExpanded ? 'settings-arrow' : 'settings-arrow collapsed'}/></button>
-        {settingsExpanded && <div id="settings-navigation" className="settings-subnav">{([{ id: 'models', label: '模型配置', icon: Sparkles }, { id: 'devices', label: '模拟器配置', icon: MonitorSmartphone }, { id: 'database', label: '数据库配置', icon: Database }, { id: 'minio-config', label: 'MinIO 连接配置', icon: Database }, { id: 'security-config', label: 'MobSF 连接配置', icon: PlugZap }, { id: 'figma', label: 'Figma 连接配置', icon: PenTool }] as const).map(item => <button key={item.id} aria-label={item.label} title={sidebarCollapsed ? item.label : undefined} aria-current={page === item.id ? 'page' : undefined} className={`nav-item subnav-item ${page === item.id ? 'active' : ''}`} onClick={() => setPage(item.id)}><item.icon size={16}/><span>{item.label}</span></button>)}</div>}
+        {settingsExpanded && <div id="settings-navigation" className="settings-subnav">{settingsNavigation.map(item => <button key={item.id} aria-label={item.label} title={sidebarCollapsed ? item.label : undefined} aria-current={page === item.id ? 'page' : undefined} className={`nav-item subnav-item ${page === item.id ? 'active' : ''}`} onClick={() => setPage(item.id)}><item.icon size={16}/><span>{item.label}</span></button>)}</div>}
       </nav>
       <div className="sidebar-spacer" title={`点击空白处${sidebarCollapsed ? '展开' : '收起'}左侧栏`}/>
       <button className="storage-button" aria-label="打开数据目录" title={sidebarCollapsed ? '打开数据目录' : undefined} onClick={() => void attempt(() => api.openData())}><FolderOpen size={16}/><span>打开数据目录</span><ArrowRight size={14}/></button>
       <div className="sidebar-foot"><span>Ioser</span><span>v{IOSER_VERSION}</span></div>
     </aside>
     <div className="workspace">
-      <header className="topbar"><div className="topbar-left"><div className="breadcrumb">工作空间 <ChevronRight size={14}/> {['models', 'devices', 'database', 'minio-config', 'security-config', 'figma'].includes(page) && <>项目设置 <ChevronRight size={14}/></>}<span>{{ cases: '测试用例', regression: '录制回放', 'app-diff': '版本差异', 'minio-config': 'MinIO 连接配置', installation: '安装升级', security: '安全扫描', stability: '稳定性测试', exploration: '探索性测试', visual: '页面对比', figma: 'Figma 连接配置', performance: '性能监控', models: '模型配置', devices: '模拟器配置', database: '数据库配置', 'security-config': 'MobSF 连接配置' }[page]}</span></div></div><div className="top-status"><span className={`status-dot ${running || stabilityRun || stabilityLoop ? 'pulse' : ''}`}/>{running ? '测试执行中' : stabilityRun ? '探索性测试中' : stabilityLoop ? '稳定性测试中' : state.database.config.enabled ? '数据库工作空间' : '本地工作空间'}<span className="top-divider"/><ShieldCheck size={15}/><span>{state.database.config.enabled ? '数据集中保存' : '数据本地保存'}</span></div></header>
+      <header className="topbar"><div className="topbar-left"><div className="breadcrumb">工作空间 <ChevronRight size={14}/>
+        {settingsSection && <>项目设置 <ChevronRight size={14}/></>}{scanSection && <>代码扫描 <ChevronRight size={14}/></>}<span>{pageLabel}</span></div></div><div className="top-status"><span className={`status-dot ${running || stabilityRun || stabilityLoop ? 'pulse' : ''}`}/>{running ? '测试执行中' : stabilityRun ? '探索性测试中' : stabilityLoop ? '稳定性测试中' : state.database.config.enabled ? '数据库工作空间' : '本地工作空间'}<span className="top-divider"/><ShieldCheck size={15}/><span>{state.database.config.enabled ? '数据集中保存' : '数据本地保存'}</span></div></header>
       {running && <RunProgressBanner run={latestRun} onOpen={() => setRunOpen(true)}/>}
       {stabilityRun && <div className="run-banner stability-banner"><div className="run-banner-heading"><ShieldCheck size={16}/><strong>探索性测试{stabilityRun.status === 'starting' ? '准备中' : stabilityRun.status === 'stopping' ? '停止并保存中' : '执行中'}</strong><span>{stabilityRun.packageName} · {stabilityRun.deviceId}</span><b>{stabilityRun.steps} 个探索事件</b><button className="button" onClick={() => setPage('exploration')}>查看测试进度<ArrowRight size={13}/></button></div></div>}
       {stabilityLoop && <div className="run-banner stability-banner"><div className="run-banner-heading"><ShieldCheck size={16}/><strong>稳定性测试进行中</strong><span>{stabilityLoop.packageName} · {stabilityLoop.deviceLabel}</span><button className="button" onClick={() => setPage('stability')}>查看测试进度<ArrowRight size={13}/></button></div></div>}
@@ -241,6 +261,9 @@ function App() {
       <main className="content">
       {(state.credentialWarnings || []).map(warning => <div key={warning} className="error-banner credential-warning" role="alert">{warning}<button className="text-link" onClick={() => setPage('models')}>前往模型配置</button></div>)}
       {state.database.config.enabled && !state.database.connected && state.database.error && <div className="error-banner credential-warning" role="alert">{state.database.error}<button className="text-link" onClick={() => setPage('database')}>前往数据库配置</button></div>}
+      {scanSection && <CodeScanPage key={scanSection.kind} kind={scanSection.kind} configureGitLab={() => setPage('gitlab-config')} configureOcr={() => setPage('ocr-config')} configureModel={() => setPage('models')}/>}
+      {page === 'gitlab-config' && <GitLabSettingsPage/>}
+      {page === 'ocr-config' && <OcrSettingsPage configureModel={() => setPage('models')}/>}
       {page === 'cases' && <>
         {state.database.config.enabled && <div className="database-sync-strip"><span><Database size={14}/>{state.database.config.host} / {state.database.config.database}</span><button className="text-link" disabled={running} onClick={() => void attempt(async () => { const next = await api.databaseRefresh(); setState(next); setRequirement(next.project.requirement); setRequirementName(next.project.requirementName); setActiveRun(undefined); setSelectedCases([]); notice('已同步数据库中的最新用例和结果'); })}><RefreshCw size={13}/>同步数据</button></div>}
         <div className="page-heading"><div><div className="eyebrow">TEST CASES</div><h1>测试用例</h1><p>从需求到验证，让 AI 处理重复工作。</p></div><button className="button subtle" onClick={() => void openPrompt()}><FileCode2 size={17}/>生成提示词 <span className="tiny-badge">MD</span></button></div>
