@@ -11,6 +11,7 @@
     "start": "npm run build && electron .",
     "typecheck": "tsc --noEmit",
     "test": "npm run typecheck",
+    "test:lm-studio": "node --test tests/lm-studio-deploy.test.mjs",
     "doctor": "node scripts/doctor.mjs",
     "setup:db": "node scripts/setup-db.mjs",
     "pack": "node scripts/pack-mac.mjs",
@@ -113,6 +114,13 @@
       {
         "from": "scripts/setup-mobsf.sh",
         "to": "security-service/scripts/setup-mobsf.sh"
+      },
+      {
+        "from": "scripts/lm-studio",
+        "to": "lm-studio-scripts",
+        "filter": [
+          "*.ps1"
+        ]
       },
       {
         "from": "docs/mobsf-setup.html",

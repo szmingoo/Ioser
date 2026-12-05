@@ -2,7 +2,7 @@ import type { RegressionApi } from './regression';
 import type { AppDiffApi } from './app-version-diff';
 import type { StabilityLoopEvidence, StabilityLoopInput, StabilityLoopRecord } from './stability-loop';
 export interface TestCase { id: number; name: string; steps: string; expected: string }
-import type { LmStudioStartResult, ModelKind, WorkspaceModel } from './model-config';
+import type { LmStudioDeployProgress, LmStudioDeployResult, LmStudioStopResult, ModelKind, WorkspaceModel } from './model-config';
 
 export interface ModelConfig { baseUrl: string; model: string; apiKey: string }
 export interface Settings { model: WorkspaceModel; textModel?: WorkspaceModel; caseTimeout: number; continueOnFailure: boolean; packageName: string; maxConcurrency: number }
@@ -132,7 +132,9 @@ export interface Api extends RegressionApi, AppDiffApi {
   saveSettings(settings: Settings): Promise<Settings>;
   testModel(config: WorkspaceModel, kind?: ModelKind): Promise<string>;
   listModels(config: WorkspaceModel, kind?: ModelKind): Promise<ModelList>;
-  startLmStudioModel(config: WorkspaceModel, kind: ModelKind): Promise<LmStudioStartResult>;
+  deployLmStudioModel(kind: ModelKind): Promise<LmStudioDeployResult>;
+  stopLmStudioModel(kind: ModelKind): Promise<LmStudioStopResult>;
+  onLmStudioDeploy(callback: (update: LmStudioDeployProgress) => void): () => void;
   savePrompt(prompt: string): Promise<string>;
   openPrompt(): Promise<void>;
   devices(): Promise<Device[]>;

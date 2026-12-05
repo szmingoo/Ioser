@@ -51,7 +51,13 @@ const api: Api = {
   saveSettings: settings => ipcRenderer.invoke('settings:save', settings),
   testModel: (config, kind) => ipcRenderer.invoke('models:test', config, kind),
   listModels: (config, kind) => ipcRenderer.invoke('models:list', config, kind),
-  startLmStudioModel: (config, kind) => ipcRenderer.invoke('models:lm-studio-start', config, kind),
+  deployLmStudioModel: kind => ipcRenderer.invoke('models:lm-studio-deploy', kind),
+  stopLmStudioModel: kind => ipcRenderer.invoke('models:lm-studio-stop', kind),
+  onLmStudioDeploy: callback => {
+    const listener = (_event: unknown, update: Parameters<typeof callback>[0]) => callback(update);
+    ipcRenderer.on('models:lm-studio-deploy', listener);
+    return () => ipcRenderer.removeListener('models:lm-studio-deploy', listener);
+  },
   savePrompt: prompt => ipcRenderer.invoke('prompt:save', prompt),
   openPrompt: () => ipcRenderer.invoke('prompt:open'),
   devices: () => ipcRenderer.invoke('devices'),

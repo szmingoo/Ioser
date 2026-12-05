@@ -187,3 +187,11 @@
 .loop-timing { margin: 8px 0 15px; color: #62566f; }
 .loop-timing summary { cursor: pointer; margin-bottom: 10px; }
 @media (max-width: 1120px) { .model-config-layout { grid-template-columns: 1fr; } }
+
+.config-card header .lm-model-actions{margin-left:auto;display:flex;flex-wrap:wrap;gap:8px;flex:none}
+.config-card header .lm-model-actions .button{white-space:nowrap;color:#6a4db3;border-color:#d9c8ef;background:#faf6ff}
+.config-card header .lm-model-actions .button:hover:not(:disabled){background:#f1e9ff;border-color:#bda3e3}
+.deploy-progress{margin-top:-12px;margin-bottom:16px;display:flex;align-items:center;gap:7px;color:#7a60a6;background:#f8f4ff;border-radius:6px;padding:7px 10px}
+.deploy-progress.done{color:#4c8e70;background:#f1faf6}.deploy-progress.error{color:#b25a6d;background:#fdf2f4}
+.deploy-progress svg{flex:none}
+@media(max-width:1120px){.config-card header .lm-model-actions{margin-left:0}}

@@ -22,7 +22,9 @@ import { StabilityRules } from './stability-rules';
 import { installedApplications, validatePackageName } from './performance-probe';
 import { retainedRuns, cleanOldReports } from './reports';
 import { validateCases, validateProject, validateModelConfig, redact } from './domain';
-import { generateCases, listModels, startLmStudioModel, testModelConnection } from './models';
+import { generateCases, listModels, testModelConnection } from './models';
+import { deployLmStudioModel, stopLmStudioModel } from './lm-studio-deploy';
+import type { LmStudioDeployProgress } from '../shared/model-config';
 import { MinioConfiguration, minioStorage } from './minio-config';
 import { Regressions } from './regression';
 import { AppVersionDiff, validateAppDiffInput } from './app-version-diff';
@@ -416,7 +418,32 @@ function registerIpc() {
   handle('settings:save', (settings: Settings) => store.saveSettings(settings));
   handle('models:list', (config: WorkspaceModel, kind?: ModelKind) => listModels(validateModelConfig(config), kind));
   handle('models:test', (config: WorkspaceModel, kind?: ModelKind) => testModelConnection(validateModelConfig(config), kind));
-  handle('models:lm-studio-start', (config: WorkspaceModel, kind: ModelKind) => startLmStudioModel(validateModelConfig(config), kind));
+  handle('models:lm-studio-deploy', async (kind: ModelKind) => {
+    if (kind !== 'vision' && kind !== 'text') throw new Error('模型类型无效。');
+    const notify = (message: string, state: LmStudioDeployProgress['state'] = 'running') =>
+      win.webContents.send('models:lm-studio-deploy', { kind, message, state } satisfies LmStudioDeployProgress);
+    try {
+      const result = await deployLmStudioModel(kind, message => notify(message));
+      notify(`${result.model} 已部署并加载，模型信息已自动填写。`, 'done');
+      return result;
+    } catch (error) {
+      notify(error instanceof Error ? error.message : String(error), 'error');
+      throw error;
+    }
+  });
+  handle('models:lm-studio-stop', async (kind: ModelKind) => {
+    if (kind !== 'vision' && kind !== 'text') throw new Error('模型类型无效。');
+    const notify = (message: string, state: LmStudioDeployProgress['state'] = 'running') =>
+      win.webContents.send('models:lm-studio-deploy', { kind, message, state } satisfies LmStudioDeployProgress);
+    try {
+      const result = await stopLmStudioModel(kind, message => notify(message));
+      notify(result.message, result.stopped ? 'done' : 'running');
+      return result;
+    } catch (error) {
+      notify(error instanceof Error ? error.message : String(error), 'error');
+      throw error;
+    }
+  });
   handle('prompt:save', prompt => {
     if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 100000) throw new Error('提示词不能为空，且不能超过 10 万字符。');
     atomicWrite(store.promptPath, prompt); return store.promptPath;
