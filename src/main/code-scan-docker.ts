@@ -175,7 +175,7 @@ export async function assertService(config: OcrSettings) {
   let data: unknown;
   try { data = await response.json(); } catch { throw new Error('扫描服务返回的内容不是有效 JSON。'); }
   const health = data as { ok?: unknown; service?: unknown };
-  if (health.ok !== true || health.service !== 'ioser-code-scan') throw new Error('目标地址不是兼容的 Ioser 扫描服务。');
+  if (health.ok !== true || !['code-scan', 'ioser-code-scan', 'androider-code-scan'].includes(String(health.service))) throw new Error('目标地址不是兼容的扫描服务。');
 }
 
 export function serviceHealthy(config: OcrSettings) {
