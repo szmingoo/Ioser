@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Check, CheckCircle2, CircleHelp, Download, Eye, EyeOff, FileText, Loader2, PlugZap, Power, RefreshCw, Sparkles } from 'lucide-react';
-import { emptyTextModel, usesMiniCpmAdapter, midsceneModelFamily, modelKindLabels, type LmStudioDeployProgress, type ModelKind, type WorkspaceModel } from '../shared/model-config';
+import { emptyTextModel, modelKindLabels, type LmStudioDeployProgress, type ModelKind, type WorkspaceModel } from '../shared/model-config';
 import type { Settings } from '../shared/types';
 
 const api = window.api;
@@ -58,8 +58,6 @@ function ModelConnection({ kind, model, setModel, pending, setPending, deployPro
   const busy = typeof pending === 'object' && pending.kind === kind ? pending.action : undefined;
   const vision = kind === 'vision';
   const title = modelKindLabels[kind];
-  const family = midsceneModelFamily(model);
-  const adapter = usesMiniCpmAdapter(model) ? 'MiniCPM-V' : family || 'OpenAI 兼容通用模式';
   const canTest = Boolean(model.baseUrl.trim() && model.model.trim());
   useEffect(() => { if (pending === 'save') setRevealed(false); }, [pending]);
 
@@ -126,7 +124,6 @@ function ModelConnection({ kind, model, setModel, pending, setPending, deployPro
             })}>{busy === 'list' ? <Loader2 size={15} className="spin"/> : <RefreshCw size={15}/>}读取列表</button></div>
         </label>
       </fieldset>
-      {vision && model.model.trim() && <p className="form-note"><CircleHelp size={15}/>Midscene 已自动选择 {adapter}，用于解析模型的界面指令和点击坐标。</p>}
       {error && <p className="error-banner" role="alert">{error}</p>}
       {reply && <div className="connection-reply" role="status"><CheckCircle2 size={16}/><span>{reply}</span></div>}
       <footer><span className="muted">API Key 使用 macOS 钥匙串加密保存。</span>
