@@ -236,6 +236,14 @@ Ioser 验证数据库连接后加密保存连接信息，再点击“连接并�
 默认回环端口 15432，可在 `.env` 配置 `IOSER_DB_PORT`，并在界面填写同一端口。
 已有 .env 内容和密码会保留。当前仅核对脚本和隔离配置，未在本环境启动此容器。
 
+## 开发与打包约定
+
+- **代码只在宿主机 Windows（`D:\code\Ioser`）编写、修改并提交推送 GitHub。** 提交前先 `git fetch` 核对与 `origin/main` 是否分叉或有冲突。
+- **虚拟机 macOS（`~/Desktop/Ioser`）不写代码、不提交**，只 `git pull` 最新代码后打包（DMG、iOS Simulator App 等）。编译和构建可以在虚拟机完成，但源码改动必须先落在宿主机并提交。
+- 虚拟机上的 `test-ios-server/` 等未跟踪测试目录保留原样，不提交。
+- 虚拟机操作：`vmrun` 位于 `/d/software/vmware/vmrun.exe`，VMX 为 `D:\vmware\macOS 13.vmx`，客户机账号 `shenzhiming/szming`；非交互 shell 需显式把 `/Users/shenzhiming/.local/node-22/bin` 加入 PATH 才能使用 Node。
+- `ios-testlab/` 是 iOS Simulator 测试 App 的源码与预编译包归档，与已移除的旧 `test-ios/` 夹具不同；构建和预编译包说明见 [ios-testlab/README.md](ios-testlab/README.md)。
+
 ## 检查与打包
 
 ```sh
