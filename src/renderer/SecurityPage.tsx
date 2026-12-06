@@ -85,7 +85,12 @@ export  function  SecurityPage({  notice,  onConfigure,  deploying,  deploymentR
     },  [deploymentRevision]);
     useEffect(()  =>  {  setPagination(1);  },  [record?.id,  filter,  search]);
     useEffect(()  =>  {  if  (running  &&  logs.current)  logs.current.scrollTop  =  logs.current.scrollHeight;  },  [record?.logs,  running]);
-    const  findings  =  useMemo(()  =>  (record?.findings  ||  []).filter(item  =>  (filter  ===  'all'  ||  item.severity  ===  filter)  &&  `${item.title}  ${item.description}  ${item.category}  ${item.evidence.join('  ')}`.toLowerCase().includes(search.toLowerCase())),  [record?.findings,  filter,  search]);
+    const findings = useMemo(() => (record?.findings || []).map(item => ({ item, chinese: chineseMobSF(item) }))
+        .filter(({ item, chinese }) => (filter === 'all' || item.severity === filter)
+            && [item.title, item.description, item.category, ...item.evidence, ...item.references,
+                chinese?.title, chinese?.summary, chinese?.original, ...(chinese?.evidence || []), ...(chinese?.references || [])]
+                .join(' ').toLowerCase().includes(search.toLowerCase())),
+    [record?.findings, filter, search]);
     const  pages  =  Math.max(1,  Math.ceil(findings.length  /  30));
     async  function  attempt(action:  ()  =>  Promise<void>)  {
         setBusy(true);  setError('');
@@ -171,7 +176,12 @@ export  function  SecurityPage({  notice,  onConfigure,  deploying,  deploymentR
                     </div></header>
                     <div  className="security-filters"><input  aria-label="搜索安全检查项"  placeholder="搜索风险、描述或文件路径"  value={search}  onChange={event  =>  setSearch(event.target.value)}/><select  aria-label="安全风险等级"  value={filter}  onChange={event  =>  setFilter(event.target.value)}><option  value="all">全部等级</option>{mobsfLevels.map(level  =>  <option  key={level}  value={level}>{severityLabels[level]}</option>)}</select></div>
                     <p  className="security-hint">以下为归类后的检查项。完整分析结果见 MobSF 原始 PDF 或 JSON。敏感权限与疑似密钥需结合业务确认。</p>
-                    {findings.slice((Math.min(pagination,  pages)  -  1)  *  30,  Math.min(pagination,  pages)  *  30).map(item  =>  <details  className="security-finding"  key={record.id  +  item.id}><summary><span  className={`security-risk  ${item.severity}`}>{severityLabels[item.severity]}</span><strong>{chineseMobSF(item)?.title || item.title}</strong><small>{item.category}</small></summary><div>{chineseMobSF(item) && <p className="security-hint">{chineseMobSF(item)?.summary}</p>}<pre>{item.description  ||  '请结合下方证据及原始报告确认。'}</pre>{item.evidence.length  >  0  &&  <><h4>位置与证据</h4><pre>{item.evidence.join('\n')}</pre></>}{item.references.length  >  0  &&  <><h4>参考信息</h4><pre>{item.references.join('\n')}</pre></>}</div></details>)}
+                    {findings.slice((Math.min(pagination, pages) - 1) * 30, Math.min(pagination, pages) * 30).map(({ item, chinese }) => <details className="security-finding" key={record.id + item.id}><summary><span className={`security-risk ${item.severity}`}>{severityLabels[item.severity]}</span><strong>{chinese?.title || item.title}</strong><small>{item.category}</small></summary><div>
+                        <p className="security-hint">{chinese?.summary || '请结合下方证据及原始报告确认。'}</p>
+                        {chinese && <details className="mobsf-original"><summary>查看 MobSF 原文</summary><pre>{chinese.rawOriginal || [item.title, item.description].filter(Boolean).join('\n\n')}</pre></details>}
+                        {chinese?.evidence?.length ? <><h4>位置与证据</h4><pre>{chinese.evidence.join('\n')}</pre></> : item.evidence.length > 0 && <><h4>位置与证据</h4><pre>{item.evidence.join('\n')}</pre></>}
+                        {chinese?.references?.length ? <><h4>参考信息</h4><pre>{chinese.references.join('\n')}</pre></> : item.references.length > 0 && <><h4>参考信息</h4><pre>{item.references.join('\n')}</pre></>}
+                    </div></details>)}
                     {!findings.length  &&  <div  className="security-no-findings">没有符合筛选条件的检查项</div>}
                     <footer><span>当前筛选  {findings.length}  项  ·  第  {Math.min(pagination,  pages)}  /  {pages}  页</span><div  className="button-group"><button  className="button"  disabled={pagination  <=  1}  onClick={()  =>  setPagination(page  =>  page  -  1)}>上一页</button><button  className="button"  disabled={pagination  >=  pages}  onClick={()  =>  setPagination(page  =>  page  +  1)}>下一页</button></div></footer>
                 </section>

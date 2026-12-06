@@ -2,6 +2,7 @@ import fs, { openAsBlob } from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Device, SecurityConfig, SecurityFinding, SecurityScan, SecurityScanDetail, SecuritySeverity } from '../shared/types';
+import { chineseMobSF } from '../shared/mobsf-chinese';
 
 const validId = (id: string) => typeof id === 'string' && /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(id);
 const counts = (): SecurityScan['counts'] => ({ high: 0, warning: 0, info: 0, secure: 0, unknown: 0 });
@@ -249,7 +250,15 @@ export class SecurityScanner {
   private save(record: SecurityScan) { atomicWrite(path.join(this.directory, record.id, 'session.json'), JSON.stringify(record)); }
   private publish(active: Active) { this.save(active.record); this.notify(this.read(active.record.id)); }
   private html(record: SecurityScan, findings: SecurityFinding[]) {
-    const rows = findings.map(item => `<article><h3>${escape(securitySeverityLabels[item.severity])} · ${escape(item.title)}</h3><p>${escape(item.category)}</p><pre>${escape(item.description)}</pre><pre>${escape(item.evidence.join('\n'))}</pre><pre>${escape(item.references.join('\n'))}</pre></article>`).join('');
-    return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>Simulator .app 安全扫描报告</title><style>body{font:14px/1.8 'Microsoft YaHei',sans-serif;max-width:1080px;margin:40px auto;padding:20px;color:#44384d}h1{color:#7354d8}article{border:1px solid #e9e0f2;padding:18px;margin:15px 0;border-radius:8px}pre{white-space:pre-wrap;overflow-wrap:anywhere}h3{margin:0}p{color:#80698e}</style><h1>Simulator .app 安全扫描报告</h1><p>${escape(record.fileName)} · ${escape(record.packageName)} · ${escape(record.versionName)}</p><p>分析归档 MD5：${escape(record.hash)} · 开始时间：${escape(record.startedAt)}</p><p>以下为 MobSF 静态分析发现项。敏感权限、特征匹配与疑似密钥需结合业务确认；完整原始结果保存在 JSON 和 MobSF PDF 报告中。</p><p>${Object.entries(record.counts).map(([key, count]) => `${securitySeverityLabels[key as SecuritySeverity]} ${count}`).join(' · ')}</p>${(record.scopeNotes || []).map(note => `<p>${escape(note)}</p>`).join('')}${rows || '<p>本次没有归类到发现项，请结合完整报告核对扫描范围。</p>'}</html>`;
+    const rows = findings.map(item => {
+      const zh = chineseMobSF(item);
+      const title = zh?.title || item.title;
+      const summary = zh?.summary || item.description;
+      const original = zh?.rawOriginal || [item.title, item.description].filter(Boolean).join('\n\n');
+      const evidence = zh?.evidence?.length ? zh.evidence : item.evidence;
+      const references = zh?.references?.length ? zh.references : item.references;
+      return `<article><h3>${escape(securitySeverityLabels[item.severity])} · ${escape(title)}</h3><p>${escape(item.category)}</p><p>${escape(summary)}</p>${original ? `<details><summary>查看 MobSF 原文</summary><pre>${escape(original)}</pre></details>` : ''}${evidence.length ? `<h4>位置与证据</h4><pre>${escape(evidence.join('\n'))}</pre>` : ''}${references.length ? `<h4>参考信息</h4><pre>${escape(references.join('\n'))}</pre>` : ''}</article>`;
+    }).join('');
+    return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>Simulator .app 安全扫描报告</title><style>body{font:14px/1.8 'Microsoft YaHei',sans-serif;max-width:1080px;margin:40px auto;padding:20px;color:#44384d}h1{color:#7354d8}article{border:1px solid #e9e0f2;padding:18px;margin:15px 0;border-radius:8px}pre{white-space:pre-wrap;overflow-wrap:anywhere}h3{margin:0}p{color:#80698e}h4{font-size:13px;color:#7354d8;margin:14px 0 4px}details{margin:8px 0}details summary{cursor:pointer;color:#694296}</style><h1>Simulator .app 安全扫描报告</h1><p>${escape(record.fileName)} · ${escape(record.packageName)} · ${escape(record.versionName)}</p><p>分析归档 MD5：${escape(record.hash)} · 开始时间：${escape(record.startedAt)}</p><p>以下为 MobSF 静态分析发现项。敏感权限、特征匹配与疑似密钥需结合业务确认；完整原始结果保存在 JSON 和 MobSF PDF 报告中。</p><p>${Object.entries(record.counts).map(([key, count]) => `${securitySeverityLabels[key as SecuritySeverity]} ${count}`).join(' · ')}</p>${(record.scopeNotes || []).map(note => `<p>${escape(note)}</p>`).join('')}${rows || '<p>本次没有归类到发现项，请结合完整报告核对扫描范围。</p>'}</html>`;
   }
 }

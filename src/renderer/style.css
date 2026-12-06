@@ -140,6 +140,9 @@
 .security-device-fields > .field { min-width: 0; margin: 0; }
 .security-scan-form > footer { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; border-top: 1px solid #eee7f4; padding-top: 16px; }
 .security-scan-form .security-hint { margin: 0; }
+.mobsf-original{margin:8px 0 11px;font-size:11px}
+.mobsf-original summary{color:#694296;cursor:pointer;display:list-item!important;padding:0!important}
+.mobsf-original pre{font:11px/1.9 Consolas,'Microsoft YaHei',monospace;color:#8c719e;margin-top:6px}
 @media (max-width: 760px) { .security-device-fields { grid-template-columns: 1fr; } }
 
 .unified-model{max-width:760px}
