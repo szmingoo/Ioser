@@ -238,6 +238,7 @@ Ioser 验证数据库连接后加密保存连接信息，再点击“连接并�
 
 ## 开发与打包约定
 
+- **打包只在用户明确发出打包指令时执行**。修复问题或改动代码后，不要顺手打包，也不要每改一个问题就打一次包；完成验证后提交代码即可，等用户下达打包指令再在 macOS 虚拟机上打包。
 - **代码只在宿主机 Windows（`D:\code\Ioser`）编写、修改并提交推送 GitHub。** 提交前先 `git fetch` 核对与 `origin/main` 是否分叉或有冲突。
 - **虚拟机 macOS（`~/Desktop/Ioser`）不写代码、不提交**，只 `git pull` 最新代码后打包（DMG、iOS Simulator App 等）。编译和构建可以在虚拟机完成，但源码改动必须先落在宿主机并提交。
 - 虚拟机上的 `test-ios-server/` 等未跟踪测试目录保留原样，不提交。
@@ -250,7 +251,6 @@ Ioser 验证数据库连接后加密保存连接信息，再点击“连接并�
 npm run typecheck
 npm test
 npm run build
-npm run pack
 ```
 
 `npm test` 目前等价于 `npm run typecheck`。原自动化 `test`、`test:ui`、`test:ios`、`test:security` 脚本及
