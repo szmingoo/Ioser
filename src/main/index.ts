@@ -673,7 +673,8 @@ function registerIpc() {
   });
   handle('stability:report', async (id, native) => { const error = await shell.openPath(stabilityRunner.reportFile(id, native === true)); if (error) throw new Error(error); });
   handle('stability:folder', async id => { const error = await shell.openPath(stabilityRunner.folder(id)); if (error) throw new Error(error); });
-  handle('run:start', async (ids: number[], deviceIds: string[], kind: 'single' | 'batch') => {
+  handle('run:start', async (ids: number[], deviceIds: string[], kind: 'single' | 'batch', packageName?: string) => {
+    const runPackage = typeof packageName === 'string' && packageName.trim() ? validateBundleId(packageName) : '';
     if (database.config.enabled) checkDeployment('postgres');
     if (stabilityRunner.active) throw new Error('请等待稳定性测试结束后再执行测试用例。');
     if (!Array.isArray(ids) || !ids.length || ids.length > 2000 || new Set(ids).size !== ids.length) throw new Error('请至少选择一条用例。');
@@ -691,7 +692,14 @@ function registerIpc() {
     const targets = selectedDeviceIds(connected, deviceIds);
     targets.forEach(checkApplicationChange);
     requireVisionModel();
-    return runner.start(cases, targets, kind);
+    if (runPackage) {
+      for (const id of targets) {
+        if (!(await installedApplications(deviceDataPath, id)).some(app => app.packageName === runPackage)) {
+          throw new Error(`应用 ${runPackage} 未安装在实例 ${id} 中，请先在「安装升级」中安装，或重新选择应用。`);
+        }
+      }
+    }
+    return runner.start(cases, targets, kind, undefined, runPackage || undefined);
   });
   handle('run:stop', () => runner.stop());
   handle('report:open', async (runId: string, caseId?: number, deviceId?: string) => {

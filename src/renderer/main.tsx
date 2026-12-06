@@ -20,9 +20,28 @@ import { StabilityLoopPage } from './StabilityLoopPage';
 import type { StabilityLoopRecord } from '../shared/stability-loop';
 import { createRoot } from 'react-dom/client';
 import { Activity, ArrowRight, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Code2, Container, FileCode2, FileText, FolderOpen, GitBranch, Layers3, Loader2, MonitorSmartphone, CircleDot, Pencil, Play, Plus, PlugZap, RefreshCw, Search, Settings2, ShieldAlert, ShieldCheck, Sparkles, Square, Trash2, Upload, WandSparkles, X, XCircle } from 'lucide-react';
-import type { LocalService, AppState, Project, Settings, Device, Run, TestCase, StabilitySummary, SecurityScan, SecurityScanInput } from '../shared/types';
+import type { LocalService, AppState, Project, Settings, Device, Run, TestCase, StabilitySummary, SecurityScan, SecurityScanInput, InstalledApplication } from '../shared/types';
 import { findDevice, selectedDeviceIds } from '../shared/devices';
 import { caseExecutionStatus } from '../shared/case-status';
+import { PackagePicker } from './PackagePicker';
+
+// 从第一台已选中的在线实例读取已安装应用，供执行设置与执行入口共用（支持下拉查询 + 手输模糊匹配）。
+function useInstalledApps(devices: Device[], selected: string[]) {
+  const [state, setState] = React.useState<{ key: string; apps: InstalledApplication[]; loading: boolean }>({ key: '', apps: [], loading: false });
+  const deviceId = devices.find(device => device.state === 'device' && selected.includes(device.id))?.id ?? '';
+  useEffect(() => {
+    if (!deviceId) { setState({ key: '', apps: [], loading: false }); return; }
+    let cancelled = false;
+    setState(previous => ({ ...previous, key: deviceId, loading: true }));
+    void api.applications(deviceId).then(apps => {
+      if (!cancelled) setState({ key: deviceId, apps, loading: false });
+    }).catch(() => {
+      if (!cancelled) setState({ key: deviceId, apps: [], loading: false });
+    });
+    return () => { cancelled = true; };
+  }, [deviceId]);
+  return { apps: state.key === deviceId ? state.apps : [], loading: Boolean(deviceId) && state.key !== deviceId, hasDevice: Boolean(deviceId) };
+}
 import { currentActivity, RunProgressBanner, RunProgressSummary } from './RunProgress';
 import './style.css';
 
@@ -71,6 +90,7 @@ function App() {
   const deviceRevision = useRef(0);
   const [search, setSearch] = useState('');
   const [selectedCases, setSelectedCases] = useState<number[]>([]);
+  const [runPackage, setRunPackage] = useState('');
   const [pagination, setPagination] = useState(1);
   const [editor, setEditor] = useState<TestCase | 'new' | 'import'>();
   const [savingCase, setSavingCase] = useState(false);
@@ -176,6 +196,7 @@ function App() {
   useEffect(() => { if (!toast) return; const timer = setTimeout(() => setToast(undefined), toast.error ? 10000 : 4500); return () => clearTimeout(timer); }, [toast]);
   useEffect(() => { setPagination(1); }, [search]);
   useEffect(() => { if (['models', 'devices', 'database', 'minio-config', 'security-config', 'figma'].includes(page)) setSettingsExpanded(true); }, [page]);
+  const runApps = useInstalledApps(devices, selectedDevices);
   if (!state) return <div className="loading"><Loader2 className="spin"/><p>正在打开测试工作台…</p>{toast && <p className="error-text">{toast.text}</p>}</div>;
   const { project, settings, runs } = state;
   const latestRun = activeRun || runs[0];
@@ -209,7 +230,7 @@ function App() {
     if (!readyDevices.length) { setPage('devices'); throw new Error('请先选择已连接的 iOS Simulator。'); }
     if (!settings.model.model) { setPage('models'); throw new Error('请先配置支持图片输入的多模态模型。'); }
     setStarting(true);
-    try { const started = await api.startRun(ids, readyDevices.map(d => d.id), kind); setActiveRun(started); setRunOpen(true); } finally { setStarting(false); }
+    try { const started = await api.startRun(ids, readyDevices.map(d => d.id), kind, runPackage); setActiveRun(started); setRunOpen(true); } finally { setStarting(false); }
   });
   const saveRequirement = () => saveProject({ ...stateRef.current!.project, requirement, requirementName });
   const generate = () => attempt(async () => {
@@ -273,6 +294,7 @@ function App() {
           <div className="panel-toolbar"><div className="toolbar-title"><h2>用例列表</h2><span className="count-pill">{project.cases.length}</span></div></div>
           <div className="list-controls">
             <div className="search-box"><Search size={17}/><input aria-label="搜索用例" placeholder="搜索编号、名称、操作步骤或预期结果" value={search} onChange={e => setSearch(e.target.value)}/>{search && <button aria-label="清除搜索" onClick={() => setSearch('')}><X size={14}/></button>}</div>
+            <div className="run-app-picker"><PackagePicker label="执行应用" fieldLabel="执行应用" apps={runApps.apps} loading={runApps.loading} value={runPackage} onChange={setRunPackage} clearable hint={runPackage ? '本次执行使用此应用' : `默认：${settings.packageName || '未设置，用例将不自动打开应用'}`}/></div>
             <div className="button-group">
               {selectedCases.length > 0 && <button className="button" disabled={running || deviceTestBusy || starting} onClick={() => void run(selectedCases, 'batch')}><Play size={14}/>执行选中 ({selectedCases.length})</button>}
               <button className="button report-button" disabled={!latestBatch} title="查看最近一次批量报告" onClick={() => latestBatch && void attempt(() => api.openReport(latestBatch.id))}><FileText size={16}/>查看报告</button>

@@ -2,7 +2,27 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Check, Download, FileText, Layers3, Loader2, MonitorSmartphone, Play, Power, RefreshCw, X } from 'lucide-react';
 import { DeviceLogs } from './DeviceLogs';
 import { selectedDeviceIds } from '../shared/devices';
-import type { Device, Settings } from '../shared/types';
+import type { Device, Settings, InstalledApplication } from '../shared/types';
+import { PackagePicker } from './PackagePicker';
+
+// 从第一台已选中的在线实例读取已安装应用（支持下拉查询 + 手输模糊匹配）。
+function useInstalledApps(devices: Device[], selected: string[]) {
+  const [state, setState] = React.useState<{ key: string; apps: InstalledApplication[]; loading: boolean }>({ key: '', apps: [], loading: false });
+  const deviceId = devices.find(device => device.state === 'device' && selected.includes(device.id))?.id ?? '';
+  useEffect(() => {
+    if (!deviceId) { setState({ key: '', apps: [], loading: false }); return; }
+    let cancelled = false;
+    setState(previous => ({ ...previous, key: deviceId, loading: true }));
+    void api.applications(deviceId).then(apps => {
+      if (!cancelled) setState({ key: deviceId, apps, loading: false });
+    }).catch(() => {
+      if (!cancelled) setState({ key: deviceId, apps: [], loading: false });
+    });
+    return () => { cancelled = true; };
+  }, [deviceId]);
+  return { apps: state.key === deviceId ? state.apps : [], loading: Boolean(deviceId) && state.key !== deviceId, hasDevice: Boolean(deviceId) };
+}
+const api = window.api;
 
 type Props = { devices: Device[]; selected: string[]; setSelected: React.Dispatch<React.SetStateAction<string[]>>; busy: boolean; refresh: () => Promise<void>; onDevices: (devices: Device[]) => void; settings: Settings; saveSettings: (settings: Settings) => Promise<void>; notice: (text: string, error?: boolean) => void; onImage: (image: { title: string; src: string }) => void; openInstallation: () => void };
 const errorText = (e: any) => String(e?.message || e).replace(/^Error invoking remote method '[^']+': Error: /, '');
@@ -12,6 +32,7 @@ export function SimulatorPage({ devices, selected, setSelected, busy, refresh, o
   const [task, setTask] = useState('');
   const [draft, setDraft] = useState(settings);
   const [logs, setLogs] = useState<Device>();
+  const settingsApps = useInstalledApps(devices, selected);
   const awaitingSelection = useRef(new Set<string>());
   const dialogRef = useRef<HTMLDialogElement>(null);
   const orderedDevices = [...devices].sort((a, b) => devicePriority(a) - devicePriority(b));
@@ -73,7 +94,7 @@ export function SimulatorPage({ devices, selected, setSelected, busy, refresh, o
     <section className="config-card execution-config"><header><span className="stat-icon purple"><Layers3 size={21}/></span><div><h2>执行设置</h2><p>多模拟器并行，同一模拟器内按用例顺序执行。</p></div></header><div className="execution-fields">
       <label className="field">最大并发实例数<input type="number" min={1} max={16} aria-label="最大并发实例数" value={draft.maxConcurrency} onChange={e => setDraft({ ...draft, maxConcurrency: Number(e.target.value) })}/><small>范围 1–16，请根据 Mac 和模型服务性能调整。</small></label>
       <label className="field">单条用例超时（秒）<input type="number" min={30} max={3600} value={draft.caseTimeout} onChange={e => setDraft({ ...draft, caseTimeout: Number(e.target.value) })}/></label>
-      <label className="field">Bundle ID（可选）<input placeholder="com.example.app" value={draft.packageName} onChange={e => setDraft({ ...draft, packageName: e.target.value })}/><small>填写后每条用例开始时自动启动应用。</small></label>
+      <div className="field"><PackagePicker label="Bundle ID（可选）" fieldLabel="Bundle ID（可选）" apps={settingsApps.apps} loading={settingsApps.loading} value={draft.packageName} onChange={name => setDraft({ ...draft, packageName: name })} clearable hint="从已安装应用中选择或输入 Bundle ID；每条用例开始时自动启动应用。"/></div>
     </div><footer><label className="checkbox-label"><input type="checkbox" checked={draft.continueOnFailure} onChange={e => setDraft({ ...draft, continueOnFailure: e.target.checked })}/>用例失败后继续执行后续用例</label><button className="button primary" onClick={() => void action('settings', async () => { await saveSettings({ ...settings, maxConcurrency: draft.maxConcurrency, caseTimeout: draft.caseTimeout, packageName: draft.packageName, continueOnFailure: draft.continueOnFailure }); notice('执行设置已保存'); })}><Check size={16}/>保存执行设置</button></footer></section>
     {logs && <dialog ref={dialogRef} className="modal wide" aria-labelledby="simulator-log-title" onCancel={() => setLogs(undefined)}><header className="modal-head"><div><h2 id="simulator-log-title">Simulator 运行日志</h2><p>{logs.label} · {logs.id} · 最近两分钟</p></div><button className="icon-button" aria-label="关闭日志" onClick={() => setLogs(undefined)}><X size={20}/></button></header><div className="modal-body"><DeviceLogs deviceId={logs.id}/></div></dialog>}
   </>;
