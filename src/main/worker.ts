@@ -11,6 +11,9 @@ import type { CaseProgress, Settings, TestCase } from '../shared/types';
 
 // 截图在送给视觉模型前缩小，降低 token 与推理耗时；Midscene 会自动把模型返回的坐标换算回逻辑坐标。
 const SCREENSHOT_SHRINK_FACTOR = 2;
+// 输入后不自动关键盘：iOS 上 Midscene 找不到可关闭键盘的控件时会留下焦点错乱，
+// 导致后续 wda/keys 输进上一个输入框。保持键盘弹起可让焦点留在刚点中的输入框。
+const AUTO_DISMISS_KEYBOARD = false;
 
 process.once('message', async (input: { testCase: TestCase; settings: Settings; deviceId: string; deviceDataPath: string; reportDir: string; captureView?: boolean }) => {
   const { testCase, settings, deviceId, deviceDataPath, reportDir, captureView } = input;
@@ -37,6 +40,7 @@ process.once('message', async (input: { testCase: TestCase; settings: Settings; 
       generateReport: true, outputFormat: 'single-html', autoPrintReportMsg: false,
       reportFileName: `case-${testCase.id}`, cache: false,
       screenshotShrinkFactor: SCREENSHOT_SHRINK_FACTOR,
+      autoDismissKeyboard: AUTO_DISMISS_KEYBOARD,
       ...(localMiniCpm ? { createOpenAIClient: async (client: any) => createMiniCpmClient(client, log, captureUi), replanningCycleLimit: 30 } : {}),
       modelConfig: {
         MIDSCENE_MODEL_BASE_URL: settings.model.baseUrl, MIDSCENE_MODEL_API_KEY: settings.model.apiKey || 'local-no-key',
