@@ -77,7 +77,7 @@ function ModelConnection({ kind, model, setModel, pending, setPending, deployPro
     finally { setPending(undefined); }
   }
   return <section className="config-card unified-model" aria-labelledby={`${kind}-model-title`}>
-      <header><span className="stat-icon purple">{vision ? <Sparkles size={21}/> : <FileText size={21}/>}</span><div><h2 id={`${kind}-model-title`}>{title}</h2><p>{vision ? '自动用于 AI 界面执行、截图断言和页面对比中的图像分析。' : '自动用于根据需求文本生成测试用例。'}</p></div>
+      <header><span className="stat-icon purple">{vision ? <Sparkles size={21}/> : <FileText size={21}/>}</span><div><h2 id={`${kind}-model-title`}>{title}</h2></div>
         <div className="lm-model-actions">
           <button className="button" disabled={!!pending} onClick={() => void task('deploy', async () => {
             const deployed = await api.deployLmStudioModel(kind);
