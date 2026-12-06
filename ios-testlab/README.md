@@ -22,6 +22,7 @@ bash ios-testlab/build.sh 1.0.4
 
 `packages/` 目录提供 x86_64 Simulator 包：
 
+- `Androider-TestLab-1.0.3-x86_64.app.zip`
 - `Androider-TestLab-1.0.4-x86_64.app.zip`
 - `Androider-TestLab-1.0.5-x86_64.app.zip`
 
