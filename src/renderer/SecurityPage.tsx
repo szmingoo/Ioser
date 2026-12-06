@@ -1,5 +1,5 @@
 import  React,  {  useEffect,  useMemo,  useRef,  useState  }  from  'react';
-import { Download, FileText, Loader2, Play, RefreshCw, Settings2, ShieldAlert, Square } from 'lucide-react';
+import { FileText, Loader2, Play, RefreshCw, Settings2, ShieldAlert, Square } from 'lucide-react';
 import type { Device, SecurityConfig, SecurityScan, SecurityScanDetail, SecurityScanInput, SecuritySeverity } from '../shared/types';
 import  {  chineseMobSF  }  from  '../shared/mobsf-chinese';
 import { PackagePicker } from './PackagePicker';
@@ -106,7 +106,6 @@ export  function  SecurityPage({  notice,  onConfigure,  deploying,  deploymentR
         setRecord(next);
         if (next.status === 'running') notice('安全扫描已开始，切换页面后仍会继续');
     }
-    async  function  exportReport(format:  'json'  |  'pdf')  {  const  file  =  record  &&  await  api.securityExport(record.id,  format);  if  (file)  notice('报告已导出');  }
     return  <div  className="security-page">
         <div  className="page-heading">
             <div><div  className="eyebrow">应用专项测试</div><h1>安全扫描</h1><p>使用 MobSF 对模拟器中已安装的应用进行静态安全分析。</p></div>
@@ -170,12 +169,10 @@ export  function  SecurityPage({  notice,  onConfigure,  deploying,  deploymentR
                 <section  className="security-results">
                     <header><h2>MobSF 静态分析  <small>{record.findingCount}  项</small></h2><div  className="button-group">
                         <button  className="button"  disabled={busy}  onClick={()  =>  void  attempt(()  =>  api.securityReport(record.id,  'html'))}><FileText  size={14}/>查看报告</button>
-                        <button  className="button"  disabled={busy  ||  !record.pdfReady}  onClick={()  =>  void  attempt(()  =>  api.securityReport(record.id,  'pdf'))}>MobSF  原始  PDF</button>
-                        <button  className="button"  disabled={busy}  onClick={()  =>  void  attempt(()  =>  exportReport('json'))}><Download  size={14}/>导出 JSON</button>
-                        <button  className="button"  disabled={busy  ||  !record.pdfReady}  onClick={()  =>  void  attempt(()  =>  exportReport('pdf'))}>导出  PDF</button>
+                        <button  className="button"  disabled={busy  ||  !record.pdfReady}  onClick={()  =>  void  attempt(()  =>  api.securityReport(record.id,  'pdf'))}>查看MobSF报告</button>
                     </div></header>
                     <div  className="security-filters"><input  aria-label="搜索安全检查项"  placeholder="搜索风险、描述或文件路径"  value={search}  onChange={event  =>  setSearch(event.target.value)}/><select  aria-label="安全风险等级"  value={filter}  onChange={event  =>  setFilter(event.target.value)}><option  value="all">全部等级</option>{mobsfLevels.map(level  =>  <option  key={level}  value={level}>{severityLabels[level]}</option>)}</select></div>
-                    <p  className="security-hint">以下为归类后的检查项。完整分析结果见 MobSF 原始 PDF 或 JSON。敏感权限与疑似密钥需结合业务确认。</p>
+                    <p  className="security-hint">以下为归类后的检查项。完整分析结果见 MobSF 报告。敏感权限与疑似密钥需结合业务确认。</p>
                     {findings.slice((Math.min(pagination, pages) - 1) * 30, Math.min(pagination, pages) * 30).map(({ item, chinese }) => <details className="security-finding" key={record.id + item.id}><summary><span className={`security-risk ${item.severity}`}>{severityLabels[item.severity]}</span><strong>{chinese?.title || item.title}</strong><small>{item.category}</small></summary><div>
                         <p className="security-hint">{chinese?.summary || '请结合下方证据及原始报告确认。'}</p>
                         {chinese && <details className="mobsf-original"><summary>查看 MobSF 原文</summary><pre>{chinese.rawOriginal || [item.title, item.description].filter(Boolean).join('\n\n')}</pre></details>}
