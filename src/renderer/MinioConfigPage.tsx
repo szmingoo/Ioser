@@ -91,7 +91,13 @@ export function MinioConfigPage() {
       <footer className="security-connect-footer">
         <p>公司服务使用现有的存储桶。连接密钥加密保存在本机。</p>
         <div className="button-group">
-          <button className="button" disabled={disabled} onClick={() => void attempt('test', async () => { await api.minioTest(connection); setResult('MinIO 上传和读取已验证。'); })}>测试连接</button>
+          <button className="button" disabled={disabled} onClick={() => void attempt('test', async () => {
+            await api.minioTest(connection);
+            const next = await api.minioSave(connection);
+            apply(next, 'MinIO 上传和读取已验证，配置已自动保存。', {
+              value: connection.secretKey || MASK, masked: masked || !connection.secretKey
+            });
+          })}>测试连接</button>
           <button className="button primary" disabled={disabled} onClick={() => void attempt('save', async () => {
             await api.minioTest(connection);
             const next = await api.minioSave(connection);
