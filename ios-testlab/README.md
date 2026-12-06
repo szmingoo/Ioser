@@ -1,6 +1,6 @@
 # 计划测试台 · iOS Simulator
 
-这是 Androider TestLab 的 iOS Simulator 源码，Bundle ID 为 `com.androider.testlab`。
+这是 Ioser TestLab 的 iOS Simulator 源码，Bundle ID 为 `com.androider.testlab`。
 
 - `1.0.4`：计划和日记存于当前 Simulator 应用容器的本地版本。
 - `1.0.5`：改为服务端共享账号与数据。计划和日记通过 FastAPI 的 `/api/v1/plans`、`/api/v1/diaries` 读写；本地只保存服务地址、令牌、用户名和头像。
@@ -16,15 +16,14 @@ bash ios-testlab/build.sh 1.0.5
 bash ios-testlab/build.sh 1.0.4
 ```
 
-脚本按 Mac 的实际架构生成 Simulator 专用 `.app`，输出到 `release/Androider-TestLab-<版本>-<架构>.app`，并做 ad-hoc 签名和签名校验。
+脚本按 Mac 的实际架构生成 Simulator 专用 `.app`，输出到 `release/Ioser-TestLab-<版本>-<架构>.app`，并做 ad-hoc 签名和签名校验。
 
 ## 预编译包
 
 `packages/` 目录提供 x86_64 Simulator 包：
 
-- `Androider-TestLab-1.0.3-x86_64.app.zip`
-- `Androider-TestLab-1.0.4-x86_64.app.zip`
-- `Androider-TestLab-1.0.5-x86_64.app.zip`
+- `Ioser-TestLab-1.0.3-x86_64.app.zip`
+- `Ioser-TestLab-1.0.5-x86_64.app.zip`
 
 解压后可用 `xcrun simctl install booted <path-to-app>` 安装到已启动的 Simulator。
 

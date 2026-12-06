@@ -26,19 +26,19 @@ fi
 sdk="$(/usr/bin/xcrun --sdk iphonesimulator --show-sdk-path)"
 mkdir -p "$output"
 work="$(mktemp -d "$output/.testlab-build.XXXXXX")"
-artifact="$output/Androider-TestLab-$version-$architecture.app"
+artifact="$output/Ioser-TestLab-$version-$architecture.app"
 if [[ -e "$artifact" ]]; then
     rmdir "$work"
     echo "该版本的产物已存在，请选择新的输出目录。$artifact" >&2
     exit 1
 fi
 
-app="$work/Androider-TestLab.app"
+app="$work/Ioser-TestLab.app"
 mkdir "$app"
 cp "$here/Info.plist" "$app/Info.plist"
 /usr/bin/plutil -replace CFBundleShortVersionString -string "$version" "$app/Info.plist"
 /usr/bin/plutil -replace CFBundleVersion -string "$build" "$app/Info.plist"
-swift_args=(-swift-version 5 -sdk "$sdk" -target "$architecture-apple-ios16.0-simulator" -module-name AndroiderTestLab -parse-as-library -O)
+swift_args=(-swift-version 5 -sdk "$sdk" -target "$architecture-apple-ios16.0-simulator" -module-name IoserTestLab -parse-as-library -O)
 if [[ "$version" == 1.0.1 ]]; then swift_args+=("${defines[@]}"); fi
 /usr/bin/xcrun --sdk iphonesimulator swiftc "${swift_args[@]}" "$here/LabData.swift" "$here/LabAPI.swift" "$here/TestLabApp.swift" -o "$app/TestLab"
 /usr/bin/codesign --force --sign - "$app"
