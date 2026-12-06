@@ -9,6 +9,9 @@ import { captureUiSnapshot } from './ios-ui';
 import { parseVisualSnapshot, type VisualSnapshot } from './visual-window';
 import type { CaseProgress, Settings, TestCase } from '../shared/types';
 
+// 截图在送给视觉模型前缩小，降低 token 与推理耗时；Midscene 会自动把模型返回的坐标换算回逻辑坐标。
+const SCREENSHOT_SHRINK_FACTOR = 2;
+
 process.once('message', async (input: { testCase: TestCase; settings: Settings; deviceId: string; deviceDataPath: string; reportDir: string; captureView?: boolean }) => {
   const { testCase, settings, deviceId, deviceDataPath, reportDir, captureView } = input;
   let agent: import('@midscene/ios').IOSAgent | undefined;
@@ -33,6 +36,7 @@ process.once('message', async (input: { testCase: TestCase; settings: Settings; 
       wdaBaseUrl: wdaUrl, sessionId: client.sessionId,
       generateReport: true, outputFormat: 'single-html', autoPrintReportMsg: false,
       reportFileName: `case-${testCase.id}`, cache: false,
+      screenshotShrinkFactor: SCREENSHOT_SHRINK_FACTOR,
       ...(localMiniCpm ? { createOpenAIClient: async (client: any) => createMiniCpmClient(client, log, captureUi), replanningCycleLimit: 30 } : {}),
       modelConfig: {
         MIDSCENE_MODEL_BASE_URL: settings.model.baseUrl, MIDSCENE_MODEL_API_KEY: settings.model.apiKey || 'local-no-key',
