@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Download, History, Play, Square } from 'lucide-react';
 import { selectedDeviceIds } from '../shared/devices';
 import { validExplorationLogin } from '../shared/exploration';
-import { explorationMemory, loopTiming, loopStatus, memoryTrend, type StabilityLoopEvidence, type StabilityLoopInput, type StabilityLoopRecord } from '../shared/stability-loop';
+import { explorationMemory, loopNativeReportLabel, loopNativeReportReady, loopTiming, loopStatus, memoryTrend, type StabilityLoopEvidence, type StabilityLoopInput, type StabilityLoopRecord } from '../shared/stability-loop';
 import type { RegressionRow } from '../shared/regression';
 import type { Device, PerformanceSession } from '../shared/types';
 import { PackagePicker } from './PackagePicker';
@@ -66,6 +66,7 @@ export function StabilityLoopPage({ devices, preferred, preferredPackage, otherR
     setPending(true); setError('');
     try { await work(); } catch (cause) { setError(errorText(cause)); } finally { setPending(false); }
   }
+  const exportNative = (id: string) => void action(() => api.stabilityLoopNativeReport(id));
   const start = () => action(async () => {
     const input: StabilityLoopInput = mode === 'script' ? { mode, deviceId, packageName, scriptId, rounds, settleSeconds: settle, successText,
       ...(from && to ? { timing: { from: Number(from), to: Number(to) } } : {}) }
@@ -106,7 +107,7 @@ export function StabilityLoopPage({ devices, preferred, preferredPackage, otherR
     </section>}
     {history && <section className="config-card visual-history"><header><h2>历史记录</h2></header>
       {records.length ? <div className="visual-table"><table><thead><tr><th>开始时间</th><th>应用</th><th>运行方式</th><th>状态</th><th>操作</th></tr></thead><tbody>{records.map(item =>
-        <tr key={item.id}><td>{new Date(item.startedAt).toLocaleString('zh-CN')}</td><td>{item.packageName}</td><td>{item.name}</td><td>{loopStatus[item.status]}</td><td><div className="button-group"><button className="button" aria-pressed={item.id === selected} onClick={() => setSelected(item.id)}>查看详情</button><button className="button" disabled={item.status === 'running' || pending} onClick={() => void action(() => api.stabilityLoopReport(item.id))}>下载报告</button></div></td></tr>)}</tbody></table></div> : <p>暂无稳定性测试记录。</p>}
+        <tr key={item.id}><td>{new Date(item.startedAt).toLocaleString('zh-CN')}</td><td>{item.packageName}</td><td>{item.name}</td><td>{loopStatus[item.status]}</td><td><div className="button-group"><button className="button" aria-pressed={item.id === selected} onClick={() => setSelected(item.id)}>查看详情</button><button className="button" disabled={item.status === 'running' || pending} onClick={() => void action(() => api.stabilityLoopReport(item.id))}>下载稳定性报告</button>{loopNativeReportReady(item) && <button className="button" disabled={item.status === 'running' || pending} onClick={() => exportNative(item.id)}><Download size={14}/>下载{loopNativeReportLabel(item)}</button>}</div></td></tr>)}</tbody></table></div> : <p>暂无稳定性测试记录。</p>}
     </section>}
     {record && (!history || selected) && <section className="stability-log-card"><header><h2>{record.name} · {record.deviceLabel}</h2></header><LoopResult key={record.id} record={record} action={action}/></section>}
   </div>;
@@ -144,6 +145,7 @@ function LoopResult({ record, action }: { record: StabilityLoopRecord; action: (
     </tr>)}</tbody></table></div>}
     {evidence && <div className="stability-log-card">{evidence.screenshot && <div className="image-preview"><img src={evidence.screenshot} alt="故障截图"/></div>}{evidence.log && <pre className="stability-log">{evidence.log}</pre>}<button className="button" onClick={() => setEvidence(undefined)}>关闭证据</button></div>}
     {record.status !== 'running' && <div className="button-group"><button className="button" onClick={() => void action(() => api.stabilityLoopReport(record.id))}><Download size={14}/>下载稳定性报告</button>
+      {loopNativeReportReady(record) && <button className="button" onClick={() => void action(() => api.stabilityLoopNativeReport(record.id))}><Download size={14}/>下载{loopNativeReportLabel(record)}</button>}
       {record.exploration && <button className="button" onClick={() => void action(() => api.stabilityReport(record.exploration!.id))}>查看探索明细</button>}</div>}
   </>;
 }

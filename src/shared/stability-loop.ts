@@ -43,6 +43,14 @@ export interface StabilityLoopRecord extends LoopTarget {
 export type StabilityLoopEvidence = { screenshot?: string; log?: string };
 export const loopStatus = { running: '测试中', completed: '已完成', failed: '失败', stopped: '已停止', interrupted: '已中断' } as const;
 
+// iOSer 的录制脚本回放直接走 WDA，不生成 Midscene 报告；只有 WDA 探索有独立的 Kea2 风格报告。
+export function loopNativeReportReady(record: Pick<StabilityLoopRecord, 'mode' | 'exploration'>) {
+  return record.mode === 'exploration' && Boolean(record.exploration?.id);
+}
+export function loopNativeReportLabel(record: Pick<StabilityLoopRecord, 'mode'>) {
+  return record.mode === 'exploration' ? '探索报告' : 'Midscene 报告';
+}
+
 export function loopTiming(rounds: StabilityLoopRound[]) {
   const times = rounds.flatMap(round => round.status === 'passed' && round.timingMs !== undefined ? [round.timingMs] : []).sort((a, b) => a - b);
   return { count: times.length, p95: times[Math.ceil(times.length * 0.95) - 1] };

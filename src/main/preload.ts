@@ -131,6 +131,7 @@ const api: Api = {
   stabilityLoopPerformance: id => ipcRenderer.invoke('stability-loop:performance', id),
   stabilityLoopEvidence: (id, index) => ipcRenderer.invoke('stability-loop:evidence', id, index),
   stabilityLoopReport: id => ipcRenderer.invoke('stability-loop:report', id),
+  stabilityLoopNativeReport: id => ipcRenderer.invoke('stability-loop:native-report', id),
   onStabilityLoop: callback => { const listener = (_event: unknown, record: Parameters<typeof callback>[0]) => callback(record); ipcRenderer.on('stability-loop:update', listener); return () => ipcRenderer.removeListener('stability-loop:update', listener); },
   startRun: (ids, deviceIds, kind, packageName) => ipcRenderer.invoke('run:start', ids, deviceIds, kind, packageName),
   stopRun: () => ipcRenderer.invoke('run:stop'),

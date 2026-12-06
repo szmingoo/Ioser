@@ -17,7 +17,7 @@ import { Runner } from './runner';
 import { Database, defaultDatabaseConfig, sameDatabaseTarget } from './database';
 import { StabilityLoops, validateStabilityLoop } from './stability-loop';
 import { renderStabilityLoopReport } from './stability-loop-report';
-import type { StabilityLoopInput } from '../shared/stability-loop';
+import { loopNativeReportLabel, loopNativeReportReady, type StabilityLoopInput } from '../shared/stability-loop';
 import { PerformanceMonitor } from './performance';
 import { SecurityScanner } from './security';
 import { SecurityConfiguration } from './security-config';
@@ -376,6 +376,15 @@ function registerIpc() {
       const html = renderStabilityLoopReport(record, stabilityLoops.performance(id), index => stabilityLoops.evidence(id, index));
       atomicWrite(selected.filePath, html);
     }
+  });
+  handle('stability-loop:native-report', async id => {
+    const record = stabilityLoops.get(id);
+    if (record.status === 'running') throw new Error('请先等待测试结束。');
+    if (!loopNativeReportReady(record)) throw new Error('录制脚本回放不生成独立回放报告，请使用稳定性报告。');
+    const name = loopNativeReportLabel(record);
+    const source = stabilityRunner.reportFile(record.exploration!.id);
+    const selected = await dialog.showSaveDialog(win, { title: `导出${name}`, defaultPath: `稳定性测试-探索-${record.id.slice(0, 8)}.html`, filters: [{ name: 'HTML 报告', extensions: ['html'] }] });
+    if (!selected.canceled && selected.filePath) await fs.promises.copyFile(source, selected.filePath);
   });
   handle('regression:state', () => regressions.state());
   handle('regression:record', async (id, packageName) => regressions.record(await recordingTarget(id, packageName), packageName));

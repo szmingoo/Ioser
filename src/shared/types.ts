@@ -186,6 +186,7 @@ export interface Api extends RegressionApi, AppDiffApi, CodeScanApi {
   stabilityLoopPerformance(id: string): Promise<PerformanceSession | undefined>;
   stabilityLoopEvidence(id: string, index: number): Promise<StabilityLoopEvidence>;
   stabilityLoopReport(id: string): Promise<void>;
+  stabilityLoopNativeReport(id: string): Promise<void>;
   onStabilityLoop(callback: (record: StabilityLoopRecord) => void): () => void;
   startRun(ids: number[], deviceIds: string[], kind: 'single' | 'batch', packageName?: string): Promise<Run>;
   stopRun(): Promise<void>;
