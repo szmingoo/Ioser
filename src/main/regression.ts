@@ -304,8 +304,9 @@ export class Regressions {
   async replayFrame(id: string, runId: string) {
     const run = this.row(id).runs.find(item => item.id === runId);
     if (!run) throw new Error('找不到这次回放。');
-    const client = await regressionClient(this.options.deviceUrl(run.deviceId), run.deviceId);
-    return captureRegressionImage(client);
+    // Verify the WDA endpoint still matches this simulator before capturing.
+    await regressionClient(this.options.deviceUrl(run.deviceId), run.deviceId);
+    return captureRegressionImage(run.deviceId);
   }
 
   private async execute(active: Running, reference: ObjectReference, settings: Settings) {

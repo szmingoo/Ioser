@@ -1,13 +1,17 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import sharp from 'sharp';
 import { stringify } from 'yaml';
-import { validateWdaSimulatorInfo } from './ios';
+import { screenshot, validateWdaSimulatorInfo } from './ios';
 import { WdaClient } from './wda';
 import { validateRegressionInput, type RegressionAction } from './regression-yaml';
 import type { RegressionFrame, RegressionInput } from '../shared/regression';
 
-export async function captureRegressionImage(client: WdaClient) {
-  const png = await client.screenshot();
+// WDA's /screenshot captures only the app view layer: it omits the system keyboard and
+// does not render SecureField contents, so the preview diverges from the actual simulator
+// while typing passwords. Use the native `simctl io screenshot` instead so the preview
+// always matches what the user sees on the simulator screen.
+export async function captureRegressionImage(deviceId: string) {
+  const png = await screenshot('', deviceId);
   const width = png.readUInt32BE(16);
   const height = png.readUInt32BE(20);
   const preview = await sharp(png).resize(900, 900, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 82 }).toBuffer();
@@ -75,7 +79,7 @@ export class RegressionRecorder {
 
   frame() {
     if (!this.capture) {
-      this.capture = captureRegressionImage(this.client!)
+      this.capture = captureRegressionImage(this.deviceId)
         .then(preview => ({ ...preview, actions: this.actions.filter(action => action.type !== 'wait').length }))
         .finally(() => { this.capture = undefined; });
     }
