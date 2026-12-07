@@ -1,6 +1,6 @@
 {
   "name": "ioser",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "description": "Ioser AI-powered iOS automation testing studio for macOS",
   "main": "dist/main.cjs",
   "author": "Ioser",
