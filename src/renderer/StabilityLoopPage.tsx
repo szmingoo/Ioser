@@ -84,7 +84,7 @@ export function StabilityLoopPage({ devices, preferred, preferredPackage, otherR
     {!history && <section className="config-card performance-controls stability-config">
       <header><h2>测试配置</h2></header>
       <fieldset disabled={disabled}>
-        <div className="stability-options"><label className="field">运行方式<select aria-label="运行方式" value={mode} onChange={event => setMode(event.target.value as StabilityLoopInput['mode'])}><option value="script">录制脚本</option><option value="exploration">WDA 定时探索</option></select></label>
+        <div className="stability-options"><label className="field">运行方式<select aria-label="运行方式" value={mode} onChange={event => setMode(event.target.value as StabilityLoopInput['mode'])}><option value="script">录制脚本</option><option value="exploration">探索模式</option></select></label>
           <label className="field">模拟器<select aria-label="模拟器" value={deviceId} onChange={event => setDevice(event.target.value)}><option value="">请选择已连接 WDA 的模拟器</option>{online.map(device => <option value={device.id} key={device.id}>{device.label}</option>)}</select></label>
           <PackagePicker label="循环测试应用" value={packageName} onChange={name => { setPackage(name); if (name !== packageName) setOptions(previous => ({ ...previous, login: undefined })); }} apps={applications?.items || []} loading={Boolean(deviceId && !applications)}/></div>
         {mode === 'script' ? <>

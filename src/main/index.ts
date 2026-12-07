@@ -355,7 +355,7 @@ function registerIpc() {
       exerciseCrud: false, script: savedStabilityRule(input.packageName) || undefined });
     const token = figmaConfiguration.token;
     if (options.figmaLink && !token) throw new Error('请先在 Figma 连接配置中保存访问令牌。');
-    return stabilityLoops.start(input, device, 'WDA 定时探索', { mode: 'exploration', run: async (signal, phase) => {
+    return stabilityLoops.start(input, device, '探索模式', { mode: 'exploration', run: async (signal, phase) => {
       signal.throwIfAborted();
       const session = stabilityRunner.start(device, input.packageName, options, token, 'loop', phase);
       const stop = () => { void stabilityRunner.stop(session.id).catch(() => undefined); };

@@ -167,7 +167,11 @@ export class StabilityLoops {
       let client: Awaited<ReturnType<typeof regressionClient>> | undefined;
       try {
         client = await regressionClient(playback.baseUrl, record.deviceId, deadline);
-        await client.connect(index === 1 ? record.packageName : undefined);
+        // Activate/launch the app on every round: WDA only brings the app to the
+        // foreground when the session is created with a bundleId. Scripts that end
+        // by logging out or exiting the app otherwise leave later rounds with no
+        // foreground app, failing the round-end check and aborting the loop.
+        await client.connect(record.packageName);
         if (index === 1) active.finishTrace = startResponsivenessTrace(record.deviceId, record.packageName);
         await playRegressionScript(client, script, deadline, step => steps.push(step), message => { record.message = clean(`第 ${index} 轮 · ${message}`); });
         record.message = `第 ${index} 轮回放完成，正在检查结果和采样…`;
