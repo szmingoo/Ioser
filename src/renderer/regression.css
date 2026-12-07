@@ -77,9 +77,17 @@
 .modal.regression-recorder { width: min(470px, calc(100vw - 42px)); }
 .modal.regression-recorder.is-landscape { width: min(780px, calc(100vw - 42px)); }
 .modal.regression-recorder.is-naming { width: min(440px, calc(100vw - 42px)); }
-.regression-recorder.is-resized[open] { position: fixed; inset: auto; margin: 0; display: flex; flex-direction: column; max-width: none; max-height: none; }
-.regression-recorder.is-resized > :is(.modal-head, .modal-footer) { flex: none; }
-.regression-recorder.is-resized > .regression-recorder-body { display: flex; flex-direction: column; flex: 1; min-height: 0; max-height: none; }
+/* Keep the recorder a flex column from the start so the footer actions
+   (zoom / recorded count / cancel / stop-and-save) stay visible. Without
+   this, the default block layout clips the second footer row under the
+   modal max-height until the user manually resizes the dialog. */
+.modal.regression-recorder[open] { display: flex; flex-direction: column; }
+.regression-recorder > :is(.modal-head, .modal-footer) { flex: none; }
+.modal.regression-recorder > .regression-recorder-body { display: flex; flex-direction: column; flex: 1; min-height: 0; max-height: none; }
+.regression-recorder > form { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.regression-recorder > form > :is(.modal-body, .modal-footer) { flex: none; }
+.regression-recorder > form > .modal-body { flex: 1; min-height: 0; }
+.regression-recorder.is-resized[open] { position: fixed; inset: auto; margin: 0; max-width: none; max-height: none; }
 .regression-recorder.is-resized .regression-screen { flex: 1; min-height: 0; max-height: none; container-type: size; }
 .regression-recorder.is-resized .regression-screen-image { --preview-height: 100cqh; }
 .regression-recorder-grip { position: absolute; z-index: 1; width: 20px; height: 20px; touch-action: none; }
