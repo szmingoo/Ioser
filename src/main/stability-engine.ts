@@ -71,4 +71,10 @@ export async function executeExploreAction(client: WdaClient, action: ExploreAct
   }
   await client.session(`${route}/clear`, 'POST', {});
   await client.session(`${route}/value`, 'POST', { value: [...action.text] });
+  // The keyboard stays on screen after a WDA value set. Exploration snapshots
+  // hide the keyboard subtree, so controls underneath it keep their old boxes
+  // and a later tap can land on the dictation key instead. That opens the
+  // system "Enable Dictation?" alert and pulls the target app out of focus.
+  // Hide the keyboard before the next observation or action is chosen.
+  try { await client.session('/wda/keyboard/dismiss', 'POST', {}); } catch { /* Keyboard may already be hidden. */ }
 }

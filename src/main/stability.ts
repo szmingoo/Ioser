@@ -475,9 +475,6 @@ export class StabilityRunner {
           s.steps++;
           // Persist acknowledged actions before waits, so cancellation does not erase them.
           await this.trace(active, { type: 'explore', title: describeAction(decision.action), state: before.id, action: decision.action, detail: decision.reason, outcome: 'sent' });
-          if (guided?.type === 'input' && await appStatus() === 'foreground') {
-            try { await client.session('/wda/keyboard/dismiss', 'POST', {}); } catch { /* Keyboard may already be hidden. */ }
-          }
           await delay(s.options.throttleMs, undefined, { signal: active.controller.signal });
           // Check after the last operation too: a max-events boundary must not
           // hide an exit caused by that operation or record SpringBoard as AUT.
