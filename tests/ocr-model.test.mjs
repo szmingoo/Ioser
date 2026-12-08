@@ -22,8 +22,8 @@ test('本地部署使用文本模型，本机地址映射为 host.docker.interna
 });
 
 test('非本地部署保持文本模型地址原样', () => {
-  const model = dockerModel({ ...text, baseUrl: 'http://192.168.53.1:1234/v1' }, { ...base, location: 'remote' });
-  assert.equal(model.url, 'http://192.168.53.1:1234/v1/chat/completions');
+  const model = dockerModel({ ...text, baseUrl: 'http://192.168.184.1:1234/v1' }, { ...base, location: 'remote' });
+  assert.equal(model.url, 'http://192.168.184.1:1234/v1/chat/completions');
   assert.equal(model.name, 'qwen2.5-7b-instruct');
 });
 
@@ -32,9 +32,9 @@ test('本机部署的 HTTP 服务同样把本机模型地址映射为 host.docke
   const model = dockerModel(text, serviceConfig);
   assert.equal(model.url, 'http://host.docker.internal:1234/v1/chat/completions');
   // 远程 HTTP 服务保持服务端可访问的地址原样。
-  const remote = dockerModel({ ...text, baseUrl: 'http://192.168.53.1:1234/v1' },
-    { ...serviceConfig, serviceUrl: 'http://192.168.53.1:8090' });
-  assert.equal(remote.url, 'http://192.168.53.1:1234/v1/chat/completions');
+  const remote = dockerModel({ ...text, baseUrl: 'http://192.168.184.1:1234/v1' },
+    { ...serviceConfig, serviceUrl: 'http://192.168.184.1:8090' });
+  assert.equal(remote.url, 'http://192.168.184.1:1234/v1/chat/completions');
 });
 
 test('接口路径已是 chat/completions 时不重复拼接', () => {
@@ -54,11 +54,11 @@ test('旧 local/remote 配置一律迁移到 HTTP 服务模式，丢弃 Docker/S
   assert.equal(fromLocal.image, '');
   assert.equal(fromLocal.sshKeyPath, '');
   const fromRemote = normalizeOcrSettings({ ...base, location: 'remote', context: 'x', sshHost: 'ssh://u@h',
-    serviceUrl: ' http://192.168.53.1:8090/ ', serviceToken: 'my-token' });
+    serviceUrl: ' http://192.168.184.1:8090/ ', serviceToken: 'my-token' });
   assert.equal(fromRemote.location, 'service');
   assert.equal(fromRemote.context, '');
   assert.equal(fromRemote.sshHost, '');
-  assert.equal(fromRemote.serviceUrl, 'http://192.168.53.1:8090');
+  assert.equal(fromRemote.serviceUrl, 'http://192.168.184.1:8090');
   assert.equal(fromRemote.serviceToken, 'my-token');
   // 无 location 的旧配置也不会报错，迁移为空地址的 HTTP 模式。
   const noLocation = normalizeOcrSettings({ serviceUrl: '', serviceToken: '' });

@@ -38,7 +38,7 @@ export function normalizeOcrSettings(input: OcrSettings): OcrSettings {
   const serviceToken = text('serviceToken');
   if (serviceUrl) {
     if (!/^https?:\/\/[a-z\d][a-z\d.-]*(?::\d{1,5})?(?:\/[^\s?#]*)?$/i.test(serviceUrl) || serviceUrl.includes('@')) {
-      throw new Error('HTTP 服务地址格式为 http://服务器:端口，例如 http://192.168.53.1:8090。');
+      throw new Error('HTTP 服务地址格式为 http://服务器:端口，例如 http://192.168.184.1:8090。');
     }
     const port = Number(/:(\d{1,5})(?:\/|$)/.exec(serviceUrl)?.[1] || (/^https:/.test(serviceUrl) ? 443 : 80));
     if (!port || port > 65535) throw new Error('HTTP 服务端口无效。');
