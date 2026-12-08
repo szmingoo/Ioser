@@ -543,7 +543,10 @@ export class StabilityRunner {
         if (s.steps % 10 === 0) this.checkpoint(active);
         this.publish(s, `事件 #${s.steps} · 页面状态 ${s.stateCount} · 转移 ${s.transitionCount} · ${decision.reason}`);
         if (s.graphLimited) { s.finishReason = '状态图达到数量上限'; break; }
-        if (active.graph.needsRecovery() && !s.options.exploratory) await recover('探索停滞或长期未发现新路径');
+        // Exploratory runs used to skip recovery entirely, so a picker loop would
+        // spin until the timer expired. Recover on genuine stuck (same state kept
+        // producing actions) while leaving CRUD guidance undisturbed.
+        if (!crud?.guiding && ((active.graph.needsRecovery() && !s.options.exploratory) || (s.options.exploratory && active.graph.stuck()))) await recover('探索停滞或长期未发现新路径');
       }
       s.status = active.stopped ? 'stopped' : 'completed';
       s.finishReason ||= active.stopped ? '用户停止' : s.options.maxEvents && s.steps >= s.options.maxEvents ? '达到探索事件上限' : '达到测试时长';

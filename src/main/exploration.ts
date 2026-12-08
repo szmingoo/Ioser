@@ -16,17 +16,43 @@ export function describeAction(action: ExploreAction) {
 }
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 24);
 const normalize = (value: string) => value.replace(/\b\d{1,2}:\d{2}(?::\d{2})?\b/g, '<time>').replace(/\s+/g, ' ').trim().slice(0, 150);
+// A date picker rewrites its cells on every tap ("12月17日 星期四" -> "12月25日 星期五").
+// If those labels reach the state hash, each day looks like a brand-new screen:
+// stateCount climbs, eventsWithoutNewScreen stays at 0, and exploration spins
+// inside the calendar until the timer expires. Collapse calendar text so a day
+// change produces the same page state.
+const stateText = (value: string) => normalize(value)
+  .replace(/\d{4}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日/g, '<date>')
+  .replace(/\d{4}\s*年\s*\d{1,2}\s*月/g, '<date>')
+  .replace(/\d{1,2}\s*月\s*\d{1,2}\s*日/g, '<date>')
+  .replace(/\d{1,2}\s*月/g, '<month>')
+  .replace(/星期[一二三四五六日天]/g, '<weekday>')
+  .replace(/周[一二三四五六日天]/g, '<weekday>');
+// Destructive / environment-resetting controls must never be tapped by pure
+// exploration (the CRUD guide has its own guard, but the random explorer did not).
+const destructiveLabel = /恢复初始|重置数据|清空数据|删除全部|全部删除|移除全部|恢复出厂|清除数据|退出登录|注销账号|delete all|reset all/i;
+// A calendar day cell, e.g. "12月17日" / "12月17日 星期四". "2026年10月5日" is a
+// month-title button and is intentionally excluded (negative lookbehind on 年).
+const dateCellLabel = /(?:^|[^\d年])\d{1,2}\s*月\s*\d{1,2}\s*日/;
 const frame = (box: number[]) => box.map(value => Math.round(value / 10));
 
 export function snapshotKey(snapshot: UiSnapshot) {
-  // Editable values and clock changes must not manufacture new page states.
-  return hash(snapshot.nodes.map(node => [node.kind, normalize(/TextField|TextView/.test(node.kind) ? node.description : node.text || node.description), normalize(node.resource), frame(node.box), node.enabled !== false]).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b), 'en')));
+  // Editable values, clock changes and calendar cells must not manufacture new page states.
+  return hash(snapshot.nodes.map(node => [node.kind, stateText(/TextField|TextView/.test(node.kind) ? node.description : node.text || node.description), stateText(node.resource), frame(node.box), node.enabled !== false]).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b), 'en')));
 }
 export function possibleActions(snapshot: UiSnapshot): ExploreAction[] {
   const actions = new Map<string, ExploreAction>();
   for (const node of snapshot.nodes) {
     if (!node.clickable || node.enabled === false || /SecureTextField/.test(node.kind) || !/Button|Cell|Switch|Link|TabBar|TextField|Picker/.test(node.kind) || node.box.length !== 4) continue;
     const label = normalize(node.description || node.text || node.resource || node.kind);
+    if (destructiveLabel.test(label)) continue;
+    if (dateCellLabel.test(label)) {
+      // Collapse ~42 day cells into a single "choose a date" action so the graph
+      // does not treat each day as a separate control worth exploring.
+      const id = hash(['tap', 'DateCell', '<date>']);
+      if (!actions.has(id)) actions.set(id, { id, type: 'tap', label: '选择日期', box: [...node.box], kind: 'DateCell' });
+      continue;
+    }
     if (/TextField/.test(node.kind)) {
       const inputLabel = normalize(node.description || node.resource || node.kind);
       for (const text of ['Ioser123', '自动化测试', 'user@example.test']) {
@@ -143,6 +169,10 @@ export class ExplorationGraph {
     record.reward += isNewState ? 3 : !edge && from.id !== to.id ? 1 : from.id === to.id ? -.25 : .1;
     this.sameStateSteps = from.id === to.id ? this.sameStateSteps + 1 : 0;
   }
+  // True when the explorer keeps acting but never leaves the same state — e.g.
+  // trapped in a date picker. Distinct from needsRecovery's discovery threshold,
+  // which is also used by non-exploratory runs.
+  stuck() { return this.sameStateSteps >= 8; }
   needsRecovery() { return this.sameStateSteps >= 12 || this.stepsSinceDiscovery >= 40; }
   boundary() { this.learning.boundary(this.totalVisits); }
   importReuse(value: unknown) {
