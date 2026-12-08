@@ -39,8 +39,12 @@ const dateCellLabel = /(?:^|[^\d年])\d{1,2}\s*月\s*\d{1,2}\s*日/;
 // date (2026-12 -> 2049-02) and keeps the explorer inside the sheet. Buttons that
 // close or submit the sheet (取消/返回/确定/保存) must stay explorable so the
 // explorer can leave the calendar.
-const calendarExitLabel = /取消|返回|确定|确认|保存|完成|cancel|back|done|confirm|save/i;
-const isDateCell = (action: ExploreAction) => action.type !== 'swipe' && action.kind === 'DateCell';
+const calendarExitLabel = /取消|返回|确定|确认|保存|完成|关闭|dismiss|close|cancel|back|done|confirm|save/i;
+// Both the collapsed picker (XCUIElementTypeDatePicker) and the collapsed day
+// grid ("选择日期") belong to the one date control. A tap on either counts as
+// the single allowed interaction; swipes are excluded so they are filtered by
+// the calendar-sheet rule below instead.
+const isDateControl = (action: ExploreAction) => action.type !== 'swipe' && /DateCell|DatePicker/.test(action.kind);
 const frame = (box: number[]) => box.map(value => Math.round(value / 10));
 
 export function snapshotKey(snapshot: UiSnapshot) {
@@ -84,12 +88,18 @@ export function possibleActions(snapshot: UiSnapshot): ExploreAction[] {
       actions.set(longId, { id: longId, type: 'longPress', label, box: [...node.box], kind: node.kind });
     }
   }
-  // Include every discovered scroll region, including horizontal tabs/carousels.
-  // A bounded central gesture remains available for custom-drawn screens.
-  const areas = snapshot.scrollAreas?.length ? snapshot.scrollAreas.slice(0, 8) : [undefined];
-  for (const area of areas) for (const direction of ['up', 'down', 'left', 'right'] as const) {
-    const id = hash(['swipe', direction, area && frame(area)]);
-    actions.set(id, { id, type: 'swipe', direction, ...(area ? { area: [...area] } : {}) });
+  // A UIDatePicker exposes itself as a scroll area. Swiping it does not explore
+  // the app — it just pages the month/year and manufactures new states, which is
+  // what walked the calendar from 2026-12 to 2040-11. On a calendar sheet we
+  // keep only the tap actions above (date + close controls), no swipes.
+  if (!calendarSheet) {
+    // Include every discovered scroll region, including horizontal tabs/carousels.
+    // A bounded central gesture remains available for custom-drawn screens.
+    const areas = snapshot.scrollAreas?.length ? snapshot.scrollAreas.slice(0, 8) : [undefined];
+    for (const area of areas) for (const direction of ['up', 'down', 'left', 'right'] as const) {
+      const id = hash(['swipe', direction, area && frame(area)]);
+      actions.set(id, { id, type: 'swipe', direction, ...(area ? { area: [...area] } : {}) });
+    }
   }
   return [...actions.values()];
 }
@@ -117,7 +127,7 @@ export class ExplorationGraph {
     // Date pickers must be exercised at most once per session: a single tap is
     // enough to prove the control works, and repeated taps only rewind the
     // calendar. Hide the action from every state once it has been taken.
-    const actions = this.dateControlUsed ? possibleActions(snapshot).filter(action => !isDateCell(action)) : possibleActions(snapshot);
+    const actions = this.dateControlUsed ? possibleActions(snapshot).filter(action => !isDateControl(action)) : possibleActions(snapshot);
     let state = this.states.get(id);
     if (!state) {
       if (this.states.size >= this.maxStates) { this.limited = true; return { id, actions }; }
@@ -165,7 +175,7 @@ export class ExplorationGraph {
   record(from: Observation, action: ExploreAction, to?: Observation, failed = false) {
     const state = this.states.get(from.id), record = state?.actions.get(action.id);
     if (!record) return;
-    if (isDateCell(action) && !failed && to) this.dateControlUsed = true;
+    if (isDateControl(action) && !failed && to) this.dateControlUsed = true;
     record.attempts++; this.stepsSinceDiscovery++;
     if (failed || !to) { record.failures++; record.reward -= 1; this.sameStateSteps++; this.learning.record(`${from.id}:${action.id}`, -1); return; }
     // Fastbot3 reuse reward adapted from Android Activity to observed iOS state.
