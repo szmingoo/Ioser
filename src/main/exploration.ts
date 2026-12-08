@@ -34,6 +34,13 @@ const destructiveLabel = /恢复初始|重置数据|清空数据|删除全部|�
 // A calendar day cell, e.g. "12月17日" / "12月17日 星期四". "2026年10月5日" is a
 // month-title button and is intentionally excluded (negative lookbehind on 年).
 const dateCellLabel = /(?:^|[^\d年])\d{1,2}\s*月\s*\d{1,2}\s*日/;
+// On a calendar sheet the month title and previous/next arrows are navigation of
+// the picker itself, not independent app controls. Following them multiplies the
+// date (2026-12 -> 2049-02) and keeps the explorer inside the sheet. Buttons that
+// close or submit the sheet (取消/返回/确定/保存) must stay explorable so the
+// explorer can leave the calendar.
+const calendarExitLabel = /取消|返回|确定|确认|保存|完成|cancel|back|done|confirm|save/i;
+const isDateCell = (action: ExploreAction) => action.type !== 'swipe' && action.kind === 'DateCell';
 const frame = (box: number[]) => box.map(value => Math.round(value / 10));
 
 export function snapshotKey(snapshot: UiSnapshot) {
@@ -42,6 +49,12 @@ export function snapshotKey(snapshot: UiSnapshot) {
 }
 export function possibleActions(snapshot: UiSnapshot): ExploreAction[] {
   const actions = new Map<string, ExploreAction>();
+  // A calendar sheet has a grid of at least seven day cells. In that sheet the
+  // month title and the < / > arrows are navigation of the picker itself; tapping
+  // them one after another is what walked 2026-12 up to 2049-02. Expose only the
+  // collapsed date action plus controls that close/submit the sheet.
+  const dayCellCount = snapshot.nodes.filter(node => node.clickable && node.enabled !== false && dateCellLabel.test(normalize(node.description || node.text || node.resource || node.kind))).length;
+  const calendarSheet = dayCellCount >= 7;
   for (const node of snapshot.nodes) {
     if (!node.clickable || node.enabled === false || /SecureTextField/.test(node.kind) || !/Button|Cell|Switch|Link|TabBar|TextField|Picker/.test(node.kind) || node.box.length !== 4) continue;
     const label = normalize(node.description || node.text || node.resource || node.kind);
@@ -53,6 +66,9 @@ export function possibleActions(snapshot: UiSnapshot): ExploreAction[] {
       if (!actions.has(id)) actions.set(id, { id, type: 'tap', label: '选择日期', box: [...node.box], kind: 'DateCell' });
       continue;
     }
+    // Keep only exit/submit controls on a calendar sheet; everything else there
+    // (month title, month/year arrows, weekday headers) is picker navigation.
+    if (calendarSheet && /Button|Cell/.test(node.kind) && !calendarExitLabel.test(label)) continue;
     if (/TextField/.test(node.kind)) {
       const inputLabel = normalize(node.description || node.resource || node.kind);
       for (const text of ['Ioser123', '自动化测试', 'user@example.test']) {
@@ -88,6 +104,7 @@ export class ExplorationGraph {
   private learning: DoubleSarsa;
   private totalVisits = 0;
   private reuse = new Map<string, Record<string, number>>();
+  private dateControlUsed = false;
   constructor(public seed: number, private maxStates = 2000, private maxEdges = 20000) { this.randomState = seed >>> 0; this.learning = new DoubleSarsa(() => this.random()); }
   private random() {
     // Mulberry32, with the seed persisted alongside each real operation trace.
@@ -96,7 +113,11 @@ export class ExplorationGraph {
     return ((value ^ value >>> 14) >>> 0) / 4294967296;
   }
   observe(snapshot: UiSnapshot): Observation {
-    const id = snapshotKey(snapshot), actions = possibleActions(snapshot);
+    const id = snapshotKey(snapshot);
+    // Date pickers must be exercised at most once per session: a single tap is
+    // enough to prove the control works, and repeated taps only rewind the
+    // calendar. Hide the action from every state once it has been taken.
+    const actions = this.dateControlUsed ? possibleActions(snapshot).filter(action => !isDateCell(action)) : possibleActions(snapshot);
     let state = this.states.get(id);
     if (!state) {
       if (this.states.size >= this.maxStates) { this.limited = true; return { id, actions }; }
@@ -144,6 +165,7 @@ export class ExplorationGraph {
   record(from: Observation, action: ExploreAction, to?: Observation, failed = false) {
     const state = this.states.get(from.id), record = state?.actions.get(action.id);
     if (!record) return;
+    if (isDateCell(action) && !failed && to) this.dateControlUsed = true;
     record.attempts++; this.stepsSinceDiscovery++;
     if (failed || !to) { record.failures++; record.reward -= 1; this.sameStateSteps++; this.learning.record(`${from.id}:${action.id}`, -1); return; }
     // Fastbot3 reuse reward adapted from Android Activity to observed iOS state.

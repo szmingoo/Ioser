@@ -9,7 +9,7 @@ const directory = path.join(process.cwd(), '.test-data', `exploration-calendar-$
 fs.mkdirSync(directory, { recursive: true });
 const bundle = path.join(directory, 'exploration.mjs');
 await build({ entryPoints: ['src/main/exploration.ts'], outfile: bundle, bundle: true, platform: 'node', format: 'esm' });
-const { snapshotKey, possibleActions } = await import(pathToFileURL(bundle).href);
+const { snapshotKey, possibleActions, ExplorationGraph } = await import(pathToFileURL(bundle).href);
 
 const cell = (text, box) => ({ id: 1, text, description: text, resource: text, kind: 'Button', box, clickable: true, enabled: true });
 
@@ -56,4 +56,36 @@ test('unrelated buttons remain explorable', () => {
   const labels = possibleActions(snapshot).map(action => action.label);
   assert.ok(labels.includes('新建计划'));
   assert.ok(labels.includes('保存计划'));
+});
+
+const calendarDays = () => Array.from({ length: 35 }, (_, index) => cell(`12月${index + 1}日`, [10 + index % 7 * 20, 40 + Math.floor(index / 7) * 20, 30 + index % 7 * 20, 60 + Math.floor(index / 7) * 20]));
+
+test('month title and navigation arrows are hidden on a calendar sheet', () => {
+  const snapshot = { nodes: [
+    cell('2026年12月7日', [300, 10, 400, 25]),
+    cell('‹', [280, 15, 295, 25]),
+    cell('›', [405, 15, 420, 25]),
+    cell('取消', [10, 10, 60, 25]),
+    cell('确定', [360, 200, 420, 225]),
+    ...calendarDays(),
+  ] };
+  const taps = possibleActions(snapshot).filter(action => action.type === 'tap');
+  assert.equal(taps.some(action => action.label.includes('2026年')), false, 'month title must not be tappable');
+  assert.equal(taps.some(action => action.label === '‹' || action.label === '›'), false, 'month arrows must not be tappable');
+  assert.equal(taps.filter(action => action.kind === 'DateCell').length, 1, 'one collapsed date action remains');
+  assert.equal(taps.some(action => action.label === '取消'), true, 'exit control remains');
+  assert.equal(taps.some(action => action.label === '确定'), true, 'submit control remains');
+});
+
+test('date control is offered at most once per exploration session', () => {
+  const graph = new ExplorationGraph(1);
+  const snapshot = { nodes: [cell('12月17日 星期四', [10, 10, 20, 20]), cell('保存', [30, 10, 40, 20])] };
+  const before = graph.observe(snapshot);
+  const dateAction = before.actions.find(action => action.kind === 'DateCell');
+  assert.ok(dateAction, 'date action available before use');
+  const after = graph.observe({ nodes: [cell('12月18日 星期五', [10, 10, 20, 20]), cell('保存', [30, 10, 40, 20])] });
+  graph.record(before, dateAction, after);
+  const later = graph.observe(snapshot);
+  assert.equal(later.actions.some(action => action.kind === 'DateCell'), false, 'date action hidden after one successful tap');
+  assert.equal(later.actions.some(action => action.label === '保存'), true, 'other actions remain available');
 });
