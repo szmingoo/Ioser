@@ -1,6 +1,6 @@
 {
   "name": "ioser",
-  "version": "1.0.14",
+  "version": "1.0.15",
   "description": "Ioser AI-powered iOS automation testing studio for macOS",
   "main": "dist/main.cjs",
   "author": "Ioser",
@@ -18,6 +18,7 @@
     "test:exploration-calendar": "node --test tests/exploration-calendar.test.mjs",
     "test:keyboard-dismiss": "node --test tests/keyboard-dismiss.test.mjs",
     "test:code-scan-export": "node --test tests/code-scan-export.test.mjs",
+    "test:scan-service-async": "node --test tests/scan-service-async.test.mjs tests/scan-service-async-python.test.mjs",
     "test:model-provider": "node --test tests/model-provider-infer.test.mjs",
     "test:ocr-model": "node --test tests/ocr-model.test.mjs",
     "doctor": "node scripts/doctor.mjs",
