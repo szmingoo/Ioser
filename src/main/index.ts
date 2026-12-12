@@ -25,7 +25,7 @@ import { ServiceConnections } from './service-connections';
 import { StabilityRunner, validateStabilityOptions } from './stability';
 import { StabilityRules } from './stability-rules';
 import { installedApplications, validatePackageName } from './performance-probe';
-import { retainedRuns, cleanOldReports } from './reports';
+import { retainedRuns, cleanOldReports, renderWeakNetworkReport } from './reports';
 import { validateCases, validateProject, validateModelConfig, redact } from './domain';
 import { generateCases, listModels, testModelConnection } from './models';
 import { deployLmStudioModel, stopLmStudioModel } from './lm-studio-deploy';
@@ -707,6 +707,19 @@ function registerIpc() {
     return runner.start(cases, targets, kind, undefined, runPackage || undefined, weakNetworkProfile, weakNetworkProfile ? validateWeakNetworkAddress(address) : undefined);
   });
   handle('run:stop', () => runner.stop());
+  handle('weak-network:export', async (runId: string) => {
+    const run = store.runs.find(item => item.id === runId);
+    if (!run?.weakNetworkProfile || !Object.hasOwn(weakNetworkProfiles, run.weakNetworkProfile) || run.status === 'running') {
+      throw new Error('弱网报告尚未生成。');
+    }
+    const selected = await dialog.showSaveDialog(win, {
+      title: '下载弱网测试报告', defaultPath: `弱网测试报告-${run.id.slice(0, 8)}.html`,
+      filters: [{ name: 'HTML 报告', extensions: ['html'] }]
+    });
+    if (selected.canceled || !selected.filePath) return false;
+    atomicWrite(selected.filePath, renderWeakNetworkReport(run));
+    return true;
+  });
   handle('report:open', async (runId: string, caseId?: number, deviceId?: string) => {
     const run = store.runs.find(r => r.id === runId); if (!run) throw new Error('运行记录不存在。');
     await ensureReports(run);

@@ -1,0 +1,19 @@
+.weak-network-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.weak-network-options footer { justify-content: flex-end; margin-top: 16px; }
+.weak-network-note { font-size: 13px; color: #655a70; margin: 0 0 12px; }
+.weak-network-cases { min-width: 0; border: 1px solid var(--border); border-radius: 9px; padding: 12px 14px; }
+.weak-network-cases legend { font-weight: 650; padding: 0 6px; }
+.weak-network-case-list { display: grid; gap: 3px; max-height: 225px; overflow: auto; margin-top: 8px; }
+.weak-network-case-list label { padding: 6px 0; overflow-wrap: anywhere; }
+.weak-network-report { margin-top: 22px; }
+.weak-network-report > header { justify-content: space-between; align-items: flex-start; flex-wrap: wrap; }
+.weak-network-report td .text-link { display: block; margin-top: 4px; }
+.weak-network-table { overflow-x: auto; margin-top: 14px; }
+.weak-network-table table { width: 100%; min-width: 450px; border-collapse: collapse; font-size: 13px; }
+.weak-network-table :is(th, td) { text-align: left; vertical-align: top; padding: 10px 8px; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.weak-network-table td small { display: block; margin-top: 3px; color: #655a70; font-size: 12px; }
+@media (max-width: 800px) { .weak-network-fields { grid-template-columns: 1fr; } }

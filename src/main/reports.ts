@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Run, CaseResult } from '../shared/types';
-import { weakNetworkLabel, weakNetworkProfiles } from '../shared/weak-network';
+import { weakNetworkLabel, weakNetworkProfiles, weakNetworkRestorationLabels, weakNetworkSetupLabels } from '../shared/weak-network';
 const escape = (value: string) => value.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 const statuses = { passed: '通过', failed: '失败', cancelled: '已停止', skipped: '未执行', pending: '等待中', running: '执行中' };
 
@@ -23,8 +23,27 @@ export function writeReports(dataPath: string, run: Run) {
   for (const id of new Set(run.results.map(r => r.id))) write(`case-${id}.html`, `用例 #${id} 测试报告`, run.results.filter(r => r.id === id));
 }
 
+export function renderWeakNetworkReport(run: Run) {
+  const evidence = run.weakNetworkEvidence;
+  const rows = run.results.map(result => `<tr><td>#${result.id} · ${escape(result.name || '')}</td><td>${escape(result.deviceId)}</td><td>${statuses[result.status]}</td><td>${escape(result.error || '')}</td></tr>`).join('');
+  const recorded = evidence
+    ? `<p>${escape(evidence.packageName)} · ${escape(evidence.address)}</p><p>限流 ${weakNetworkSetupLabels[evidence.setup]} · 恢复 ${weakNetworkRestorationLabels[evidence.restoration]}</p>`
+    : run.logs.filter(line => line.includes('已核实弱网规则') || line.includes('已核实本次弱网规则')).map(line => `<p>${escape(line)}</p>`).join('');
+  return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+    <title>弱网测试报告 · Ioser</title>
+    <style>body{max-width:68rem;margin:2rem auto;padding:0 1rem;font:16px/1.6 system-ui;color:#202435}table{border-collapse:collapse;width:100%}th,td{border-bottom:1px solid #ddd;text-align:left;padding:.6rem;overflow-wrap:anywhere}</style>
+    <h1>弱网测试报告</h1>
+    <p>${escape(weakNetworkLabel(run.weakNetworkProfile!))} · ${escape(new Date(run.startedAt).toLocaleString('zh-CN'))}</p>
+    ${recorded}
+    ${run.error ? `<p>${escape(run.error)}</p>` : ''}
+    <table><thead><tr><th>用例</th><th>实例</th><th>结果</th><th>详情</th></tr></thead><tbody>${rows}</tbody></table></html>`;
+}
+
 export function retainedRuns(runs: Run[], caseIds: number[]) {
   const keep = new Set<string>();
+  const latestWeakNetwork = runs.find(run => run.weakNetworkProfile && run.status !== 'running');
+  if (latestWeakNetwork) keep.add(latestWeakNetwork.id);
   const latestBatch = runs.find(r => r.kind === 'batch' && r.status !== 'running');
   if (latestBatch) keep.add(latestBatch.id);
   for (const id of caseIds) {

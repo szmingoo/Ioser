@@ -37,6 +37,7 @@ export class Store {
       this.pendingRunIds = data.pendingRunIds || [];
       for (const run of this.runs) if (run.status === 'running') {
         run.status = 'cancelled'; run.finishedAt = new Date().toISOString(); run.error = '上次运行因程序退出而中断。';
+        if (run.weakNetworkEvidence?.restoration === 'pending') run.weakNetworkEvidence.restoration = 'unverified';
         for (const result of run.results) if (['running', 'pending'].includes(result.status)) result.status = result.status === 'running' ? 'cancelled' : 'skipped';
         if (/^[a-f\d-]{36}$/i.test(run.id)) {
           for (const result of run.results) {

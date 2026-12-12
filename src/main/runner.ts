@@ -38,20 +38,33 @@ export class Runner {
   start(cases: TestCase[], deviceIds: string[], kind: 'single' | 'batch', onView?: (view: VisualSnapshot) => void, packageName = this.store.settings.packageName, weakNetworkProfile?: Run['weakNetworkProfile'], weakNetworkAddress?: string): Run {
     if (this.active) throw new Error('已有测试正在执行，请先停止或等待完成。');
     const run: Run = { id: randomUUID(), kind, ...(weakNetworkProfile && { weakNetworkProfile }), startedAt: new Date().toISOString(), deviceIds, status: 'running', results: deviceIds.flatMap(deviceId => cases.map(c => ({ ...c, deviceId, status: 'pending' as const }))), logs: [] };
+    if (weakNetworkProfile && weakNetworkAddress) {
+      run.weakNetworkEvidence = { address: weakNetworkAddress, packageName, setup: 'applying', restoration: 'pending' };
+    }
     this.active = run; this.cancelled = false;
     this.store.runs.unshift(run); this.update(true);
     const { textModel, ...executionSettings } = this.store.settings;
-    this.completion = this.executeWithNetwork(cases, { ...structuredClone(executionSettings), packageName }, onView, weakNetworkAddress).catch(error => {
+    this.completion = this.executeWithNetwork(cases, { ...structuredClone(executionSettings), packageName }, onView).then(() => {
+      run.status = this.cancelled ? 'cancelled' : 'completed';
+      run.finishedAt = new Date().toISOString();
+    }).catch(error => {
       run.error = [run.error, String(error.message)].filter(Boolean).join('\n'); run.status = 'failed';
       for (const result of run.results) if (['pending', 'running'].includes(result.status)) result.status = 'skipped';
       run.finishedAt = new Date().toISOString();
     }).then(() => this.finish(run)).finally(() => { this.active = undefined; });
     return run;
   }
-  private async executeWithNetwork(cases: TestCase[], settings: Settings, onView?: (view: VisualSnapshot) => void, address?: string) {
+  private async executeWithNetwork(cases: TestCase[], settings: Settings, onView?: (view: VisualSnapshot) => void) {
     const run = this.active!;
-    if (!run.weakNetworkProfile || !address) return this.execute(cases, settings, onView);
-    const network = openWeakNetwork(address, run.weakNetworkProfile);
+    const evidence = run.weakNetworkEvidence;
+    if (!run.weakNetworkProfile || !evidence) return this.execute(cases, settings, onView);
+    let network: ReturnType<typeof openWeakNetwork>;
+    try { network = openWeakNetwork(evidence.address, run.weakNetworkProfile); }
+    catch (error) {
+      evidence.setup = 'failed';
+      evidence.restoration = 'unverified';
+      throw error;
+    }
     let closing = false;
     let interrupted = false;
     void network.exited.then(async () => {
@@ -62,12 +75,18 @@ export class Runner {
     });
     try {
       await network.ready;
-      this.log(`已核实弱网规则，目标地址 ${address}`, settings);
+      evidence.setup = 'applied';
+      this.log(`已核实弱网规则，目标地址 ${evidence.address}`, settings);
       await this.execute(cases, settings, onView);
       if (interrupted) throw new Error('弱网会话中断，已停止测试。');
+    } catch (error) {
+      if (evidence.setup === 'applying') evidence.setup = 'failed';
+      throw error;
     } finally {
       closing = true;
-      if (await network.close()) this.log('已核实本次弱网规则已移除。', settings);
+      const restored = await network.close();
+      evidence.restoration = restored ? 'restored' : 'unverified';
+      if (restored) this.log('已核实本次弱网规则已移除。', settings);
       else run.error = '无法核实弱网规则恢复，请检查 macOS 网络状态及授权。';
     }
   }
@@ -81,7 +100,6 @@ export class Runner {
       }
     }));
     for (const result of run.results) if (result.status === 'pending') result.status = 'skipped';
-    run.status = this.cancelled ? 'cancelled' : 'completed'; run.finishedAt = new Date().toISOString();
   }
   private async finish(run: Run) {
     try { await this.persist?.(run); }

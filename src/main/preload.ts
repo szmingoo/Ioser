@@ -134,6 +134,7 @@ const api: Api = {
   onStabilityLoop: callback => { const listener = (_event: unknown, record: Parameters<typeof callback>[0]) => callback(record); ipcRenderer.on('stability-loop:update', listener); return () => ipcRenderer.removeListener('stability-loop:update', listener); },
   startRun: (ids, deviceIds, kind, packageName, weakNetworkProfile, address) => ipcRenderer.invoke('run:start', ids, deviceIds, kind, packageName, weakNetworkProfile, address),
   stopRun: () => ipcRenderer.invoke('run:stop'),
+  exportWeakNetworkReport: runId => ipcRenderer.invoke('weak-network:export', runId),
   openReport: (runId, caseId, deviceId) => ipcRenderer.invoke('report:open', runId, caseId, deviceId),
   resultScreenshot: (runId, caseId, deviceId) => ipcRenderer.invoke('result:screenshot', runId, caseId, deviceId),
   databaseSave: config => ipcRenderer.invoke('database:save', config),

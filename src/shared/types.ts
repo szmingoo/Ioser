@@ -113,7 +113,7 @@ export interface StabilityState { activeId?: string; sessions: StabilitySummary[
 export interface StabilityUpdate { session: StabilitySummary; logs?: string[]; sample?: PerformancePoint; performance?: PerformanceSummary }
 export interface CaseProgress { phase: 'preparing' | 'launching' | 'executing' | 'asserting' | 'finishing'; message: string; step?: number; totalSteps?: number }
 export interface CaseResult { id: number; name?: string; steps: string; expected: string; deviceId: string; status: 'pending' | 'running' | 'passed' | 'failed' | 'cancelled' | 'skipped'; error?: string; startedAt?: string; finishedAt?: string; screenshot?: string; report?: string; progress?: CaseProgress }
-export interface Run { id: string; kind: 'single' | 'batch'; weakNetworkProfile?: import('./weak-network').WeakNetworkProfileId; startedAt: string; finishedAt?: string; deviceIds: string[]; status: 'running' | 'completed' | 'cancelled' | 'failed'; results: CaseResult[]; logs: string[]; error?: string; persistenceWarning?: string; persistenceNotice?: string }
+export interface Run { id: string; kind: 'single' | 'batch'; weakNetworkProfile?: import('./weak-network').WeakNetworkProfileId; weakNetworkEvidence?: import('./weak-network').WeakNetworkEvidence; startedAt: string; finishedAt?: string; deviceIds: string[]; status: 'running' | 'completed' | 'cancelled' | 'failed'; results: CaseResult[]; logs: string[]; error?: string; persistenceWarning?: string; persistenceNotice?: string }
 export interface Project { name: string; requirementName: string; requirement: string; cases: TestCase[]; nextCaseId: number; revision?: number }
 export interface DatabaseConfig { host: string; port: number; database: string; user: string; password: string; ssl: boolean; enabled: boolean }
 export interface DatabaseState { config: DatabaseConfig; connected: boolean; initialized: boolean; error?: string }
@@ -197,6 +197,7 @@ export interface Api extends RegressionApi, AppDiffApi, CodeScanApi {
   onStabilityLoop(callback: (record: StabilityLoopRecord) => void): () => void;
   startRun(ids: number[], deviceIds: string[], kind: 'single' | 'batch', packageName?: string, weakNetworkProfile?: Run['weakNetworkProfile'], weakNetworkAddress?: string): Promise<Run>;
   stopRun(): Promise<void>;
+  exportWeakNetworkReport(runId: string): Promise<boolean>;
   openReport(runId: string, caseId?: number, deviceId?: string): Promise<void>;
   resultScreenshot(runId: string, caseId: number, deviceId: string): Promise<string>;
   databaseSave(config: DatabaseConfig): Promise<DatabaseState>;

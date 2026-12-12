@@ -6,7 +6,25 @@ export const weakNetworkProfiles = {
 
 export type WeakNetworkProfileId = keyof typeof weakNetworkProfiles;
 
+export const weakNetworkSetupLabels = {
+  applying: '正在限流', applied: '规则已核验', failed: '限流失败'
+} as const;
+export const weakNetworkRestorationLabels = {
+  pending: '等待恢复', restored: '已核实恢复', unverified: '待核实恢复'
+} as const;
+
+export interface WeakNetworkEvidence {
+  address: string;
+  packageName: string;
+  setup: keyof typeof weakNetworkSetupLabels;
+  restoration: keyof typeof weakNetworkRestorationLabels;
+}
+
+export function weakNetworkProfileLabel(id: WeakNetworkProfileId) {
+  const { downKbps, upKbps, lossPercent } = weakNetworkProfiles[id];
+  return `下载 ${downKbps} kbps · 上传 ${upKbps} kbps · 双向丢包 ${lossPercent}%`;
+}
+
 export function weakNetworkLabel(id: WeakNetworkProfileId) {
-  const { label, downKbps, upKbps, lossPercent } = weakNetworkProfiles[id];
-  return `${label} · 下载 ${downKbps} kbps · 上传 ${upKbps} kbps · 双向丢包 ${lossPercent}%`;
+  return `${weakNetworkProfiles[id].label} · ${weakNetworkProfileLabel(id)}`;
 }
