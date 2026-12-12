@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Download, History, Play, Square } from 'lucide-react';
 import { selectedDeviceIds } from '../shared/devices';
-import { validExplorationLogin } from '../shared/exploration';
+import { validOptionalExplorationLogin } from '../shared/exploration';
 import { explorationMemory, loopNativeReportLabel, loopNativeReportReady, loopTiming, loopStatus, memoryTrend, type StabilityLoopEvidence, type StabilityLoopInput, type StabilityLoopRecord } from '../shared/stability-loop';
 import type { RegressionRow } from '../shared/regression';
 import type { Device, PerformanceSession } from '../shared/types';
@@ -46,7 +46,7 @@ export function StabilityLoopPage({ devices, preferred, preferredPackage, otherR
   const validTiming = (!from && !to) || (isInteger(Number(from), 1, 4000) && isInteger(Number(to), Number(from), 4000));
   const readyScripts = scripts.filter(script => script.status === 'ready');
   const validMode = mode === 'script' ? readyScripts.some(script => script.id === scriptId) && isInteger(rounds, 1, 500) && isInteger(settle, 0, 300) && validTiming
-    : validStabilityForm(options, false) && validExplorationLogin(options.login) && !rules.scriptBusy;
+    : validStabilityForm(options, false) && validOptionalExplorationLogin(options.login) && !rules.scriptBusy;
 
   useEffect(() => {
     let active = true;

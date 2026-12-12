@@ -10,3 +10,11 @@ export function formatExplorationCrud(verified: readonly ExplorationCrudStep[] =
 export function validExplorationLogin(login: StabilityOptions['login']): login is NonNullable<StabilityOptions['login']> {
   return !!login && typeof login.username === 'string' && login.username.trim().length > 0 && typeof login.password === 'string' && login.password.length > 0;
 }
+
+export function emptyExplorationLogin(login: StabilityOptions['login']) {
+  return login === undefined || (!!login && typeof login.username === 'string' && !login.username.trim() && login.password === '');
+}
+
+export function validOptionalExplorationLogin(login: StabilityOptions['login']) {
+  return emptyExplorationLogin(login) || validExplorationLogin(login);
+}

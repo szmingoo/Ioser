@@ -16,7 +16,7 @@ import { restoreEvidence } from './stability-history';
 import { PerformanceMonitor } from './performance';
 import { FigmaCoverage } from './figma-coverage';
 import { figmaScope } from './figma-catalog';
-import { explorationStillEvents, explorationCrudLabels, validExplorationLogin } from '../shared/exploration';
+import { explorationStillEvents, explorationCrudLabels, emptyExplorationLogin, validExplorationLogin } from '../shared/exploration';
 import { redact } from './domain';
 import { atomicWrite } from './atomic-write';
 import { collectResponsiveness } from './responsiveness';
@@ -32,7 +32,7 @@ const evidenceTextKeys = new Set(['title', 'label', 'detail', 'text', 'name', 'r
 const evidenceJson = (value: unknown, login: Active['login']) => JSON.stringify(value, (key, item) =>
   typeof item === 'string' && evidenceTextKeys.has(key) ? redact(item, loginSecrets(login)) : item);
 
-export function validateStabilityOptions(value: StabilityOptions, requireLogin = true): StabilityOptions {
+export function validateStabilityOptions(value: StabilityOptions, allowLogin = true): StabilityOptions {
   if (!value || typeof value !== 'object') throw new Error('测试配置无效。');
   for (const [key, min, max] of [['minutes', value.exploratory === true ? 0 : 1, 1440], ['throttleMs', 50, 10000], ['maxEvents', 0, 10000000]] as const) {
     if (!Number.isInteger(value[key]) || value[key] < min || value[key] > max) throw new Error(`${key} 须为 ${min}–${max} 的整数。`);
@@ -48,8 +48,8 @@ export function validateStabilityOptions(value: StabilityOptions, requireLogin =
     if (value.exerciseCrud !== false) result.exerciseCrud = true;
     if (value.figmaLink !== undefined && typeof value.figmaLink !== 'string') throw new Error('Figma 链接无效。');
     if (value.figmaLink?.trim()) result.figmaLink = figmaScope(value.figmaLink).link;
-    if (requireLogin) {
-      if (!validExplorationLogin(value.login)) throw new Error('探索测试必须填写自动登录账号和密码。');
+    if (allowLogin && !emptyExplorationLogin(value.login)) {
+      if (!validExplorationLogin(value.login)) throw new Error('启用自动登录时，请同时填写账号和密码。');
       result.login = { username: value.login.username.trim(), password: value.login.password };
     }
   }
