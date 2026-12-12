@@ -4,7 +4,7 @@ import path from 'node:path';
 import { command, requireMac, xcrun } from './native';
 import { validateSimulatorId } from './ios';
 import { validateSimulatorBinary } from './macho';
-import type { InstalledApplication, SimulatorApp } from '../shared/types';
+import type { InstalledApplication, PackageVerification, SimulatorApp, SimulatorBuild } from '../shared/types';
 
 const wdaRunner = 'com.facebook.webdriveragentrunner';
 
@@ -97,4 +97,46 @@ export async function uninstallApp(deviceId: string, bundleId: string) {
     throw new Error('所选应用已卸载或不在可卸载的应用列表中，请刷新列表。');
   }
   await xcrun(['simctl', 'uninstall', deviceId, bundleId], 60000);
+}
+
+async function readBuild(deviceId: string, bundleId: string): Promise<SimulatorBuild | null> {
+  const apps = await listInstalledApplications(deviceId);
+  if (!apps.some(app => app.packageName === bundleId)) return null;
+  const bundle = await installedAppBundle(deviceId, bundleId, AbortSignal.timeout(15000));
+  return readBundleBuild(bundle);
+}
+
+async function readBundleBuild(bundle: string): Promise<SimulatorBuild> {
+  const info = JSON.parse(await command('/usr/bin/plutil', ['-convert', 'json', '-o', '-', path.join(bundle, 'Info.plist')]));
+  return { version: String(info.CFBundleShortVersionString ?? ''), build: String(info.CFBundleVersion ?? '') };
+}
+
+export async function verifyInstallation(deviceId: string, app: SimulatorApp): Promise<PackageVerification> {
+  const before = await readBuild(deviceId, app.bundleId);
+  const expected = await readBundleBuild(app.path);
+  await installApp(deviceId, app.path, app);
+  try {
+    const after = await readBuild(deviceId, app.bundleId);
+    const matches = after && after.version === expected.version && after.build === expected.build;
+    return { before, after, expected, detail: matches ? undefined : '安装命令已完成，但未核实到目标版本和构建号。' };
+  } catch (cause) {
+    return { before, after: null, expected, detail: `安装命令已完成，无法读取安装结果：${String(cause)}` };
+  }
+}
+
+export async function verifyUninstallation(deviceId: string, bundleId: string): Promise<PackageVerification> {
+  const before = await readBuild(deviceId, bundleId);
+  const container = (await xcrun(['simctl', 'get_app_container', deviceId, bundleId, 'data'], 15000).catch(() => '')).trim();
+  await uninstallApp(deviceId, bundleId);
+  try {
+    const after = await readBuild(deviceId, bundleId);
+    const dataRemoved = path.isAbsolute(container)
+      ? await fs.promises.stat(container).then(() => false, error => error.code === 'ENOENT' ? true : null)
+      : null;
+    const detail = after ? '卸载后仍可读取应用。' : dataRemoved === false ? '卸载后原数据容器仍存在。'
+      : dataRemoved === null ? '应用已从列表移除，无法核实原数据容器。' : undefined;
+    return { before, after, dataRemoved, detail };
+  } catch (cause) {
+    return { before, after: null, dataRemoved: null, detail: `卸载命令已完成，无法读取卸载结果：${String(cause)}` };
+  }
 }

@@ -35,7 +35,9 @@ import { Regressions } from './regression';
 import { AppVersionDiff, validateAppDiffInput } from './app-version-diff';
 import { readRequirement } from './documents';
 import { prepareRuntimeProfile } from './profile';
-import { inspectApp, installApp, installedAppBundle, listInstalledApplications, uninstallApp, validateBundleId } from './apps';
+import { inspectApp, installApp, installedAppBundle, listInstalledApplications, uninstallApp, validateBundleId, verifyInstallation, verifyUninstallation } from './apps';
+import { weakNetworkProfiles, type WeakNetworkProfileId } from '../shared/weak-network';
+import { validateWeakNetworkAddress } from './weak-network';
 import { WdaManager } from './wda-manager';
 import { configureReportResources } from './kea-report';
 import { deviceWdaUrl, listDevices, listSimulators, readDeviceLogs, screenshot, connectDevice, bootSimulator, showSimulator, shutdownSimulator, validateSimulatorId } from './ios';
@@ -184,9 +186,9 @@ function requireVisionModel() {
   if (!model.model) throw new Error('请先在模型配置中设置支持图片输入的多模态模型。');
   return model;
 }
-async function eachApplicationTarget(ids: string[], operation: (id: string) => Promise<unknown>): Promise<PackageOperationResult[]> {
+async function eachApplicationTarget(ids: string[], operation: (id: string) => Promise<NonNullable<PackageOperationResult['verification']>>): Promise<PackageOperationResult[]> {
   return Promise.all(ids.map(async deviceId => {
-    try { await operation(deviceId); return { deviceId }; }
+    try { return { deviceId, verification: await operation(deviceId) }; }
     catch (cause) { return { deviceId, error: (cause instanceof Error ? cause.message : String(cause)).slice(0, 1500) }; }
   }));
 }
@@ -566,7 +568,7 @@ function registerIpc() {
     const ids = applicationTargets(input);
     if (!importedApps.has(appPath)) throw new Error('请先通过“导入 .app”选择要安装的应用。');
     const app = await inspectApp(appPath);
-    const results = await eachApplicationTarget(ids, id => withApplicationChange(id, device => installApp(device.id, app.path, app)));
+    const results = await eachApplicationTarget(ids, id => withApplicationChange(id, device => verifyInstallation(device.id, app)));
     return { app, results };
   });
   handle('app:uninstall-many', async (input, appId) => {
@@ -583,7 +585,7 @@ function registerIpc() {
       buttons: ['取消', '卸载'], defaultId: 0, cancelId: 0, noLink: true
     });
     if (answer.response !== 1) return null;
-    return eachApplicationTarget(ids, id => withApplicationChange(id, device => uninstallApp(device.id, bundleId)));
+    return eachApplicationTarget(ids, id => withApplicationChange(id, device => verifyUninstallation(device.id, bundleId)));
   });
   handle('app:uninstall', (id, appId) => {
     const bundleId = validateBundleId(appId);
@@ -675,7 +677,8 @@ function registerIpc() {
   });
   handle('stability:report', async (id, native) => { const error = await shell.openPath(stabilityRunner.reportFile(id, native === true)); if (error) throw new Error(error); });
   handle('stability:folder', async id => { const error = await shell.openPath(stabilityRunner.folder(id)); if (error) throw new Error(error); });
-  handle('run:start', async (ids: number[], deviceIds: string[], kind: 'single' | 'batch', packageName?: string) => {
+  handle('run:start', async (ids: number[], deviceIds: string[], kind: 'single' | 'batch', packageName?: string, weakNetworkProfile?: WeakNetworkProfileId, address?: string) => {
+    if (weakNetworkProfile !== undefined && !Object.hasOwn(weakNetworkProfiles, weakNetworkProfile)) throw new Error('弱网配置无效。');
     const runPackage = typeof packageName === 'string' && packageName.trim() ? validateBundleId(packageName) : '';
     if (database.config.enabled) checkDeployment('postgres');
     if (stabilityRunner.active) throw new Error('请等待稳定性测试结束后再执行测试用例。');
@@ -701,7 +704,7 @@ function registerIpc() {
         }
       }
     }
-    return runner.start(cases, targets, kind, undefined, runPackage || undefined);
+    return runner.start(cases, targets, kind, undefined, runPackage || undefined, weakNetworkProfile, weakNetworkProfile ? validateWeakNetworkAddress(address) : undefined);
   });
   handle('run:stop', () => runner.stop());
   handle('report:open', async (runId: string, caseId?: number, deviceId?: string) => {

@@ -6,6 +6,9 @@ import { GitLabSettingsPage, OcrSettingsPage } from './CodeScanSettings';
 import { codeScanLabels } from '../shared/code-scan';
 import { DatabasePage } from './DatabasePages';
 import { InstallationPage } from './InstallationPage';
+import { WeakNetworkPage } from './WeakNetworkPage';
+import type { WeakNetworkProfileId } from '../shared/weak-network';
+import { Wifi } from 'lucide-react';
 import { RegressionPage } from './RegressionPage';
 import { useInstalledApplications } from './useInstalledApplications';
 import { AppVersionDiffPage } from './AppVersionDiffPage';
@@ -65,7 +68,7 @@ const settingsNavigation = [
   { id: 'gitlab-config', label: 'GitLab 配置', icon: GitBranch }, { id: 'ocr-config', label: '扫描服务配置', icon: Container }
 ] as const;
 const workspaceLabels = { cases: '测试用例', regression: '录制回放', 'app-diff': '版本差异', visual: '页面对比', installation: '安装升级',
-  security: '安全扫描', exploration: '探索性测试', stability: '稳定性测试', performance: '性能监控' } as const;
+  uninstallation: '卸载应用', 'weak-network': '弱网测试', security: '安全扫描', exploration: '探索性测试', stability: '稳定性测试', performance: '性能监控' } as const;
 type Page = keyof typeof workspaceLabels | typeof scanNavigation[number]['id'] | typeof settingsNavigation[number]['id'];
 
 function App() {
@@ -225,12 +228,12 @@ function App() {
     } catch (error) { setCaseError(errorText(error)); }
     finally { setSavingCase(false); }
   }
-  const run = (ids: number[], kind: 'single' | 'batch', deviceIds: string[], packageName: string) => attempt(async () => {
+  const run = (ids: number[], kind: 'single' | 'batch', deviceIds: string[], packageName: string, weakNetworkProfile?: WeakNetworkProfileId, address?: string) => attempt(async () => {
     if (!ids.length) throw new Error('请先新增或生成测试用例。');
     if (!deviceIds.length) { setPage('devices'); throw new Error('请先选择已连接的 iOS Simulator。'); }
     if (!settings.model.model) { setPage('models'); throw new Error('请先配置支持图片输入的多模态模型。'); }
     setStarting(true);
-    try { const started = await api.startRun(ids, deviceIds, kind, packageName); setActiveRun(started); setRunOpen(true); } finally { setStarting(false); }
+    try { const started = await api.startRun(ids, deviceIds, kind, packageName, weakNetworkProfile, address); setActiveRun(started); setRunOpen(true); } finally { setStarting(false); }
   });
   const startDialogRun = (deviceId: string, packageName: string) => {
     if (!runTarget) return;
@@ -261,6 +264,8 @@ function App() {
       <nav>
         <button aria-label="测试用例" title={sidebarCollapsed ? `测试用例 · ${project.cases.length} 条` : undefined} aria-current={page === 'cases' ? 'page' : undefined} className={`nav-item ${page === 'cases' ? 'active' : ''}`} onClick={() => setPage('cases')}><ClipboardList size={19}/><span>测试用例</span><span className="nav-count">{project.cases.length}</span></button>
         <button aria-label="安装升级" title={sidebarCollapsed ? '安装升级' : undefined} aria-current={page === 'installation' ? 'page' : undefined} className={`nav-item ${page === 'installation' ? 'active' : ''}`} onClick={() => setPage('installation')}><Download size={19}/><span>安装升级</span></button>
+        <button aria-label="卸载应用" title={sidebarCollapsed ? '卸载应用' : undefined} aria-current={page === 'uninstallation' ? 'page' : undefined} className={`nav-item ${page === 'uninstallation' ? 'active' : ''}`} onClick={() => setPage('uninstallation')}><Trash2 size={19}/><span>卸载应用</span></button>
+        <button aria-label="弱网测试" title={sidebarCollapsed ? '弱网测试' : undefined} aria-current={page === 'weak-network' ? 'page' : undefined} className={`nav-item ${page === 'weak-network' ? 'active' : ''}`} onClick={() => setPage('weak-network')}><Wifi size={19}/><span>弱网测试</span></button>
         <button aria-label="安全扫描" title={sidebarCollapsed ? `安全扫描${securityRun ? ' · 扫描中' : ''}` : undefined} aria-current={page === 'security' ? 'page' : undefined} className={`nav-item ${page === 'security' ? 'active' : ''}`} onClick={() => setPage('security')}><ShieldAlert size={19}/><span>安全扫描</span>{securityRun && <span className="status-dot pulse"/>}</button>
         <button aria-label="页面对比" title={sidebarCollapsed ? '页面对比' : undefined} aria-current={page === 'visual' ? 'page' : undefined} className={'nav-item ' + (page === 'visual' ? 'active' : '')} onClick={() => setPage('visual')}><ImageIcon size={19}/><span>页面对比</span></button>
         <button aria-label="录制回放" title={sidebarCollapsed ? '录制回放' : undefined} aria-current={page === 'regression' ? 'page' : undefined} className={'nav-item ' + (page === 'regression' ? 'active' : '')} onClick={() => setPage('regression')}><CircleDot size={19}/><span>录制回放</span></button>
@@ -314,7 +319,8 @@ function App() {
         <div className="bottom-note"><span><FileCode2 size={15}/>提示词独立保存在 Markdown 文档中，修改后下次生成自动生效。</span>{latestRun && <button className="text-link" onClick={() => setRunOpen(true)}>{running ? <Loader2 size={14} className="spin"/> : <Activity size={14}/>} {running ? '查看执行进度' : '查看最近执行'}<ArrowRight size={13}/></button>}</div>
         <div className="workflow-note"><span>01 <b>配置模型</b></span><ArrowRight size={15}/><span>02 <b>生成 / 编写用例</b></span><ArrowRight size={15}/><span>03 <b>连接 Simulator</b></span><ArrowRight size={15}/><span>04 <b>执行并查看报告</b></span></div>
       </>}
-      {page === 'installation' && <InstallationPage devices={devices} preferredDevices={selectedDevices} devicesBusy={deviceBusy} refreshDevices={refreshDevices} onInstalled={bundleId => saveSettings({ ...stateRef.current!.settings, packageName: bundleId })} openSimulators={() => setPage('devices')} notice={notice}/>}
+      {(page === 'installation' || page === 'uninstallation') && <InstallationPage key={page} mode={page} devices={devices} preferredDevices={selectedDevices} devicesBusy={deviceBusy} refreshDevices={refreshDevices} onInstalled={bundleId => saveSettings({ ...stateRef.current!.settings, packageName: bundleId })} openSimulators={() => setPage('devices')} notice={notice}/>}
+      {page === 'weak-network' && <WeakNetworkPage devices={devices} cases={project.cases} packageName={settings.packageName} busy={running || starting || deviceTestBusy} runs={runs} start={(ids, targets, profile, address) => void run(ids, 'batch', targets, settings.packageName, profile, address)} openReport={id => void attempt(() => api.openReport(id))}/>}
       {page === 'security' && <SecurityPage notice={notice} devices={devices} devicesBusy={deviceBusy} refreshDevices={refreshDevices} selection={securityTarget} onSelection={setSecurityTarget} deploying={!!deploying.mobsf} deploymentRevision={deploymentRevisions.mobsf ?? 0} onConfigure={() => setPage('security-config')}/>}
       {page === 'security-config' && <SecurityConfigPage key="mobsf" running={Boolean(securityRun)} deploying={!!deploying.mobsf} deploymentRevision={deploymentRevisions.mobsf ?? 0} onDeploy={() => void deploy('mobsf')} notice={notice}/>}
       {page === 'performance' && <PerformancePage devices={devices} devicesBusy={deviceBusy} refreshDevices={refreshDevices} preferredPackage={settings.packageName} notice={notice}/>}

@@ -1,23 +1,35 @@
 import React, { useEffect, useState } from 'react';
 import { Check, Download, Loader2, MonitorSmartphone, RefreshCw, Trash2, Upload } from 'lucide-react';
-import { selectedDeviceIds } from '../shared/devices';
-import type { Device, SimulatorApp, PackageOperationResult } from '../shared/types';
+import type { Device, SimulatorApp, PackageOperationResult, SimulatorBuild } from '../shared/types';
 
 const api = window.api;
 type Props = {
+  mode: 'installation' | 'uninstallation';
   devices: Device[];
   preferredDevices: string[];
   devicesBusy: boolean;
   refreshDevices: () => Promise<void>;
-  onInstalled: (bundleId: string) => Promise<void>;
+  onInstalled?: (bundleId: string) => Promise<void>;
   openSimulators: () => void;
   notice: (message: string, error?: boolean) => void;
 };
 type PackageLists = { selection: string; packages: Map<string, string[]>; errors: PackageOperationResult[] };
-type Batch = { title: string; rows: (PackageOperationResult & { label: string })[] };
+type Batch = { title: string; bundleId: string; completedAt: string; rows: (PackageOperationResult & { label: string })[] };
 const errorMessage = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause)).replace(/^Error invoking remote method '[^']+': Error: /, '');
+const buildLabel = (build: SimulatorBuild | null) => build ? `${build.version || '版本未声明'}（构建 ${build.build || '未声明'}）` : '未读取到版本';
+const verified = (item: PackageOperationResult) => !item.error && !!item.verification && !item.verification.detail;
 
-export function InstallationPage({ devices, preferredDevices, devicesBusy, refreshDevices, onInstalled, openSimulators, notice }: Props) {
+function exportBatch(batch: Batch) {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(batch, null, 2)], { type: 'application/json' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `${batch.bundleId}-verification.json`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function InstallationPage({ mode, devices, preferredDevices, devicesBusy, refreshDevices, onInstalled, openSimulators, notice }: Props) {
+  const uninstalling = mode === 'uninstallation';
   const [choice, setChoice] = useState<string[]>();
   const [selectedApp, setSelectedApp] = useState<SimulatorApp>();
   const [packageName, setPackageName] = useState('');
@@ -36,6 +48,7 @@ export function InstallationPage({ devices, preferredDevices, devicesBusy, refre
   const label = (id: string) => online.find(device => device.id === id)?.label || id;
 
   useEffect(() => {
+    if (!uninstalling) return;
     let cancelled = false;
     const ids: string[] = JSON.parse(selection);
     setLists(undefined);
@@ -53,7 +66,7 @@ export function InstallationPage({ devices, preferredDevices, devicesBusy, refre
       setPackageName(previous => packages.has(previous) ? previous : '');
     });
     return () => { cancelled = true; };
-  }, [selection, revision]);
+  }, [selection, revision, uninstalling]);
 
   async function perform(action: NonNullable<typeof busy>, run: () => Promise<void>) {
     setBusy(action); setError('');
@@ -61,28 +74,28 @@ export function InstallationPage({ devices, preferredDevices, devicesBusy, refre
     catch (cause) { setError(errorMessage(cause)); }
     finally { setBusy(undefined); }
   }
-  function finish(action: string, target: string, results: PackageOperationResult[]) {
-    const passed = results.filter(item => !item.error).length;
-    setBatch({ title: action + ' · ' + target, rows: results.map(row => ({ ...row, label: label(row.deviceId) })) });
+  function finish(action: string, target: string, bundleId: string, results: PackageOperationResult[]) {
+    const passed = results.filter(verified).length;
+    setBatch({ title: action + ' · ' + target, bundleId, completedAt: new Date().toISOString(), rows: results.map(row => ({ ...row, label: label(row.deviceId) })) });
     setRevision(previous => previous + 1);
-    notice(`${action}完成，${passed}/${results.length} 台成功。`, passed !== results.length);
+    notice(`${action}完成，${passed}/${results.length} 台已核实。`, passed !== results.length);
   }
   async function install() {
     if (!selectedApp) return;
     const { app, results } = await api.installAppMany(targets, selectedApp.path);
-    finish('安装升级', app.name, results);
-    if (results.some(result => !result.error)) {
+    finish('安装升级', app.name, app.bundleId, results);
+    if (onInstalled && results.some(verified)) {
       try { await onInstalled(app.bundleId); }
       catch (cause) { setError(`安装结果已保留，被测应用设置保存失败。 ${errorMessage(cause)}`); }
     }
   }
   async function uninstall() {
     const results = await api.uninstallApplications(installedOn, packageName);
-    if (results) finish('卸载', packageName, results);
+    if (results) finish('卸载', packageName, packageName, results);
   }
 
   return <>
-    <div className="page-heading"><div><h1>安装升级</h1><p>在所选 iOS Simulator 上安装、覆盖更新或卸载应用。</p></div></div>
+    <div className="page-heading"><div><h1>{uninstalling ? '卸载应用' : '安装升级'}</h1><p>{uninstalling ? '卸载所选应用，并逐台核验应用及原数据容器。' : '在所选 iOS Simulator 上安装或覆盖更新应用，并核验实际版本。'}</p></div></div>
     <section className="config-card installation-device">
       <header><div><h2 id="installation-devices">已启动的 iOS Simulator</h2><p>已选 {targets.length} 台</p></div>
         <button className="button" disabled={!!busy || devicesBusy} onClick={() => void refreshDevices().then(() => setRevision(previous => previous + 1))}>
@@ -104,15 +117,15 @@ export function InstallationPage({ devices, preferredDevices, devicesBusy, refre
       </fieldset>
     </section>
     {error && <div className="error-banner" role="alert">{error}</div>}
-    <div className="database-grid installation-actions">
-      <section className="config-card">
+    <div className="installation-actions">
+      {!uninstalling && <section className="config-card">
         <header><span className="stat-icon purple"><Download size={20}/></span><div><h2>安装或升级</h2><p>应用已安装时，直接覆盖安装并保留本地数据。</p></div></header>
         <div className="installation-app"><div><strong>{selectedApp?.name || '尚未选择 .app'}</strong>{selectedApp && <small>{selectedApp.bundleId} · {selectedApp.version} · {selectedApp.architectures.join(' / ')} · 最低 iOS {selectedApp.minimumOS || '未声明'}</small>}</div>
           <button className="button" disabled={!!busy} onClick={() => void perform('file', async () => { const selected = await api.importApp(); if (selected) setSelectedApp(selected); })}><Upload size={15}/>导入 .app</button>
         </div>
         <footer><button className="button primary" disabled={!!busy || !targets.length || !selectedApp} onClick={() => void perform('install', install)}>{busy === 'install' ? <Loader2 size={15} className="spin"/> : <Download size={15}/>}安装升级</button></footer>
-      </section>
-      <section className="config-card">
+      </section>}
+      {uninstalling && <section className="config-card">
         <header><span className="stat-icon blue"><Trash2 size={20}/></span><div><h2>卸载应用</h2><p>应用和本地数据将从所选实例删除。</p></div></header>
         <label className="field">已安装应用
           <select aria-label="要卸载的应用" value={installedOn.length ? packageName : ''} disabled={!!busy || !applications?.packages.size} onChange={event => { setPackageName(event.target.value); setError(''); }}>
@@ -125,8 +138,16 @@ export function InstallationPage({ devices, preferredDevices, devicesBusy, refre
           <button className="button" disabled={!!busy || !targets.length} onClick={() => setRevision(previous => previous + 1)}><RefreshCw size={15}/>刷新应用</button>
           <button className="button" disabled={!!busy || !installedOn.length} onClick={() => void perform('uninstall', uninstall)}>{busy === 'uninstall' ? <Loader2 size={15} className="spin"/> : <Trash2 size={15}/>}卸载应用</button>
         </footer>
-      </section>
+      </section>}
     </div>
-    {batch && <section className="config-card installation-results" aria-label="操作结果"><h2>{batch.title}</h2><ul>{batch.rows.map(row => <li key={row.deviceId}><span>{row.label} · {row.deviceId}</span><span className={row.error ? 'error-text' : 'success-text'}>{row.error || '成功'}</span></li>)}</ul></section>}
+    {batch && <section className="config-card installation-results" aria-label="操作结果">
+      <header><h2>{batch.title}</h2><button className="button" onClick={() => exportBatch(batch)}><Download size={15}/>导出核验报告</button></header>
+      <ul>{batch.rows.map(row => <li key={row.deviceId}>
+        <span>{row.label} · {row.deviceId}{row.verification && <><br/>操作前 {buildLabel(row.verification.before)} → 操作后 {buildLabel(row.verification.after)}
+          {row.verification.expected && <><br/>目标 {buildLabel(row.verification.expected)}</>}
+          {row.verification.dataRemoved === true && <><br/>已核实原数据容器移除</>}</>}</span>
+        <span className={verified(row) ? 'success-text' : 'error-text'}>{row.error || row.verification?.detail || '已核实'}</span>
+      </li>)}</ul>
+    </section>}
   </>;
 }
