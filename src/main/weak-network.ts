@@ -15,19 +15,21 @@ has_pipe() { printf '%s\n' "$1" | /usr/bin/grep -Eq "^0*$2:"; }
 cleanup() {
   trap - EXIT
   trap '' HUP INT TERM
+  # The Electron process may have closed its output pipes before cleanup begins.
+  exec 2>/dev/null
   set +e
   ok=1
   if [ "$owned_anchor" = 1 ]; then
-    "$pf" -a "$anchor" -f /dev/null || ok=0
+    "$pf" -a "$anchor" -f /dev/null >/dev/null || ok=0
     rules=$("$pf" -a "$anchor" -s dummynet) || ok=0
     [ -z "$rules" ] || ok=0
   fi
-  if [ "$owned_down" = 1 ]; then "$dn" pipe "$down" delete || ok=0; fi
-  if [ "$owned_up" = 1 ]; then "$dn" pipe "$up" delete || ok=0; fi
+  if [ "$owned_down" = 1 ]; then "$dn" pipe "$down" delete >/dev/null || ok=0; fi
+  if [ "$owned_up" = 1 ]; then "$dn" pipe "$up" delete >/dev/null || ok=0; fi
   pipes=$("$dn" pipe show) || ok=0
   if [ "$owned_down" = 1 ] && has_pipe "$pipes" "$down"; then ok=0; fi
   if [ "$owned_up" = 1 ] && has_pipe "$pipes" "$up"; then ok=0; fi
-  if [ -n "$token" ]; then "$pf" -X "$token" || ok=0; fi
+  if [ -n "$token" ]; then "$pf" -X "$token" >/dev/null || ok=0; fi
   if [ "$ok" = 1 ]; then echo RESTORED; else echo RESTORE_UNVERIFIED; fi
 }
 trap cleanup EXIT
@@ -41,6 +43,9 @@ printf '%s\n' "$rules" | "$pf" -n -a "$anchor" -f -
 owned_down=1
 "$dn" pipe "$up" config bw "$up_rate"Kbit/s plr "$loss"
 owned_up=1
+pipes=$("$dn" pipe show)
+has_pipe "$pipes" "$down"
+has_pipe "$pipes" "$up"
 token=$("$pf" -E 2>&1 | /usr/bin/awk '/Token[[:space:]]*:/ {print $NF}')
 [ -n "$token" ]
 owned_anchor=1
@@ -51,7 +56,10 @@ verify() {
   printf '%s\n' "$actual" | /usr/bin/grep -Eq "pipe $down([[:space:]]|$)" || return 1
   printf '%s\n' "$actual" | /usr/bin/grep -Eq "pipe $up([[:space:]]|$)" || return 1
   pipes=$("$dn" pipe show) || return 1
-  has_pipe "$pipes" "$down" && has_pipe "$pipes" "$up"
+  # Ventura's listing can omit one pipe after real traffic creates queues.
+  # Both pipes are checked before loading the rules. During traffic, check
+  # that both rules remain attached and the pipe listing still sees this lease.
+  has_pipe "$pipes" "$down" || has_pipe "$pipes" "$up"
 }
 verify
 echo READY
